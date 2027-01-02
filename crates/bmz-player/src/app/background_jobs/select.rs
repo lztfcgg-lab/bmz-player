@@ -227,7 +227,7 @@ impl WinitApp {
     ) {
         let started_at = Instant::now();
         self.arena_on_list_loaded(&action, result.is_ok());
-        let loaded = match result {
+        let mut loaded = match result {
             Ok(loaded) => loaded,
             Err(error) => {
                 tracing::error!(%error, ?action, "failed to load select list");
@@ -271,6 +271,17 @@ impl WinitApp {
             self.reload_select_items();
             return;
         }
+        // A root load (including Exit) can finish after EOF or joining a room.
+        // Install its native rows without exposing obsolete tool folders.
+        if prepared.folder_stack.is_empty()
+            && loaded.folder_revision != 0
+            && self.external_folder_catalog().is_none()
+        {
+            prepared.items.retain(|row| {
+                !matches!(row, SelectItem::Folder { path, .. } if external_folders::is_external_path(path))
+            });
+            loaded.folder_revision = 0;
+        }
         let folder_changed = self.select.folder_stack != prepared.folder_stack;
         if !folder_changed
             && matches!(action, SelectListAction::Refresh | SelectListAction::RefreshDownloads)
@@ -300,12 +311,6 @@ impl WinitApp {
         );
         self.select.folder_stack = prepared.folder_stack;
         if let Some(session) = &mut self.integrations.external_folders {
-            if !folder_changed {
-                session.invalidate_removed_selection(
-                    &self.select.select_items,
-                    self.select.selected_index,
-                );
-            }
             session.installed(
                 loaded.folder_revision,
                 &self.select.folder_stack,
@@ -357,6 +362,8 @@ impl WinitApp {
         self.sync_selected_play_mode();
         self.normalize_selected_replay_slot();
         if folder_changed {
+            // A refresh can force a return from settings without exit_folder().
+            self.cancel_folder_edits();
             self.clear_select_hold();
             self.reset_selected_replay_slot();
             if !action.is_navigation() {

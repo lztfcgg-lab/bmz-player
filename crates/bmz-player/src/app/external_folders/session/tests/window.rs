@@ -6,6 +6,10 @@ use crate::app::{ChartJumpTarget, SelectMove, SessionMode, in_settings_stack};
 use bmz_arena_proto::{AttemptId, Phase};
 use bmz_gameplay::input::backend::{DeviceTimestamp, monotonic_timestamp_ns};
 
+mod key_config;
+mod structure;
+mod titles;
+
 #[tokio::test]
 #[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
 async fn a_folder_edit_reaches_the_window_without_a_redraw() {
@@ -285,6 +289,94 @@ fn a_failed_root_refresh_retries_a_registration_without_another_edit() {
         }
         finish_select_list_load(&mut app);
         assert_eq!(app.select.select_items[0].display_name(), "練習");
+        assert!(client.outgoing.is_empty());
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn a_failed_disconnect_refresh_retries_without_keeping_tool_data() {
+    with_select_app(|mut app, _, _| {
+        let client = start(&mut app);
+        let library = app.boot.app_paths.library_db.clone();
+        app.boot.app_paths.library_db = library.with_file_name("missing.db");
+        drop(client);
+        app.poll_select_list();
+        assert!(app.select.list_loader.loading());
+        app.boot.app_paths.library_db = library;
+        finish_select_list_load(&mut app);
+        assert!(in_tool_folder(&app.select.folder_stack));
+        assert!(app.external_folder_catalog().is_none());
+        let session = app.integrations.external_folders.as_mut().unwrap();
+        assert!(session.catalog.folders.is_empty());
+        assert!(session.presented_menu.is_none() && session.observed.is_none());
+        assert!(!session.refresh_due(Instant::now()));
+        // Simulate the backoff expiring without waiting for a real second.
+        session.retry_after = Some(Instant::now());
+        app.poll_select_list();
+        finish_select_list_load(&mut app);
+        assert!(app.select.folder_stack.is_empty());
+        assert!(app.select.select_items.iter().all(|row| row.display_name() != "練習"));
+        assert!(app.integrations.external_folders.is_none());
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn a_root_load_started_before_disconnect_installs_only_native_rows() {
+    with_select_app(|mut app, _, _| {
+        let mut client = app.connect_external_folders();
+        assert_eq!(edit(&mut app, &mut client, Edit::Register(definition())), 1);
+        assert!(app.select.list_loader.loading());
+        drop(client);
+        app.poll_external_folders();
+
+        // The in-flight load can still read its original database. A second
+        // reload would fail and leave the stale root on screen.
+        let library = app.boot.app_paths.library_db.clone();
+        app.boot.app_paths.library_db = library.with_file_name("missing.db");
+        finish_select_list_load(&mut app);
+        app.boot.app_paths.library_db = library;
+        assert!(!app.select.select_items.is_empty());
+        assert!(app.select.select_items.iter().all(|row| row.display_name() != "練習"));
+        assert!(app.integrations.external_folders.is_none());
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn returning_to_a_stale_root_closes_the_menu_before_immediate_reentry() {
+    with_select_app(|mut app, _, _| {
+        let mut client = start(&mut app);
+        app.exit_folder();
+        // The exit worker already holds the first revision of the root.
+        let other = Definition { folder: "zzz".into(), ..definition() };
+        let mut reply = client.send_edit(Edit::Register(other));
+        app.poll_external_folders();
+        client.deliver_reply();
+        assert_eq!(reply.try_recv(), Ok(Ok(2)));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.select.folder_stack.is_empty() {
+            app.poll_select_list();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.select.list_loader.loading());
+        assert!(!app.select_navigation_pending());
+        let closed = client.event();
+        assert_eq!((closed.event, closed.focus.revision), ("folder.closed", 1));
+
+        app.enter_or_play_selected();
+        finish_select_list_load(&mut app);
+        for expected in ["folder.opened", "folder.selection_changed"] {
+            let event = client.event();
+            assert_eq!(event.event, expected);
+            assert_eq!((event.focus.folder.as_str(), event.focus.revision), ("tool", 1));
+        }
+        // No frame has been rendered since the previous visit.
+        app.enter_or_play_selected();
+        assert!(!app.select_navigation_pending());
         assert!(client.outgoing.is_empty());
     });
 }

@@ -146,6 +146,12 @@ impl Session {
         titles: &mut [Option<String>],
     ) {
         self.installed = revision;
+        // Leaving the menu takes effect even when a newer root is already
+        // waiting. Reopening the same folder must start a new observation.
+        if stack.is_empty() {
+            self.presented_menu = None;
+            self.close();
+        }
         self.sync_view(stack, titles);
     }
 
@@ -153,6 +159,13 @@ impl Session {
         let view = View::resolve(self.visible.then_some(&self.catalog), stack);
         self.refresh = view.revision() != Some(self.installed);
         if self.refresh {
+            // Reordering or resizing changes where relative moves (including
+            // wraparound) land, even when the destination row itself is intact.
+            if let Some(menu) = &self.presented_menu
+                && !matches!(view, View::Menu(next) if menu.same_item_order(next))
+            {
+                self.presented_menu = None;
+            }
             return;
         }
         self.retry_after = None;
@@ -184,26 +197,6 @@ impl Session {
         Some(rows)
     }
 
-    pub(in crate::app) fn invalidate_removed_selection(
-        &mut self,
-        rows: &[SelectItem],
-        index: usize,
-    ) {
-        if !self.refresh {
-            return;
-        }
-        // Earlier edits may have moved the cursor since the last frame. If the
-        // current ID is gone, restoring by index can target an unchanged row
-        // that was never shown as selected.
-        let Some(menu) = &self.presented_menu else { return };
-        if self.catalog.folder(&menu.path).is_none_or(|updated| {
-            index >= updated.definition.items.len()
-                || updated.entry_for_row(rows.get(index)).is_none()
-        }) {
-            self.presented_menu = None;
-        }
-    }
-
     fn matches_presented_row(&self, path: &str, index: usize, entry: &Entry) -> bool {
         self.presented_menu.as_ref().is_some_and(|menu| {
             menu.path == path && menu.definition.items.get(index) == Some(entry)
@@ -211,7 +204,7 @@ impl Session {
     }
 
     /// Return whether buffered input could now activate a different command.
-    pub(in crate::app) fn menu_presented(&mut self, stack: &[String], index: usize) -> bool {
+    pub(in crate::app) fn menu_presented(&mut self, stack: &[String]) -> bool {
         let [path] = stack else {
             self.presented_menu = None;
             return false;
@@ -224,9 +217,8 @@ impl Session {
             self.presented_menu = None;
             return false;
         };
-        let changed = folder.definition.items.get(index).is_some_and(|entry| {
-            entry.kind != Kind::Label && !self.matches_presented_row(path, index, entry)
-        });
+        let changed =
+            self.presented_menu.as_ref().is_none_or(|old| !folder.accepts_buffered_input_from(old));
         self.presented_menu = Some(Arc::clone(folder));
         changed
     }
@@ -405,14 +397,26 @@ impl WinitApp {
     pub(in crate::app) fn poll_external_folders(&mut self) {
         let visible = self.tool_folders_allowed();
         let ready = visible && self.select_scene_ready() && !self.search_text_active();
-        let can_refresh = ready || (!visible && self.select_list_load_allowed());
+        let can_load = self.select_list_load_allowed();
+        let can_refresh = ready || (!visible && can_load);
         let Some(session) = &mut self.integrations.external_folders else { return };
         if !session.connected() {
-            let refresh = session.installed != 0
-                || in_tool_folder(&self.select.folder_stack)
-                || (session.catalog.revision != 0 && self.select.list_loader.loading());
-            self.integrations.external_folders = None;
-            if refresh {
+            // Release tool data immediately. Keep the refresh and its retry
+            // deadline until the last list containing tool rows is replaced.
+            if session.catalog.revision != 0 {
+                session.catalog = Arc::default();
+                session.presented_menu = None;
+                session.observed = None;
+                session.cancel_check();
+                session.retry_after = None;
+            }
+            session.refresh = session.installed != 0 || in_tool_folder(&self.select.folder_stack);
+            if self.select.list_loader.loading() {
+                return;
+            }
+            if !session.refresh {
+                self.integrations.external_folders = None;
+            } else if can_load && session.refresh_due(Instant::now()) {
                 self.reload_select_items();
             }
             return;
@@ -422,8 +426,6 @@ impl WinitApp {
             session.visible = visible;
             session.sync_view(&self.select.folder_stack, &mut self.select.entered_folder_titles);
         }
-        // A deferred refresh can resume with a different cursor.
-        session.invalidate_removed_selection(&self.select.select_items, self.select.selected_index);
         if !visible {
             if session.observed.is_some() {
                 session.close();

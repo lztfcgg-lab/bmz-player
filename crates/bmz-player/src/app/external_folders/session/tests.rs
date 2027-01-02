@@ -261,22 +261,20 @@ fn revisions_track_only_the_rows_visible_at_each_depth() {
 fn a_menu_edit_only_allows_commands_still_matching_the_presented_rows() {
     let (mut session, _client, stack, _) = opened();
     let mut titles = [None];
-    session.menu_presented(&stack, 1);
+    session.menu_presented(&stack);
     let mut update = definition();
     update.items[2].title = Some("Waiting".into());
-    update.items[3].title = Some("Replay".into());
     Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
     session.sync_view(&stack, &mut titles);
     let rows = session.refresh_menu(&stack, &mut titles).unwrap();
     assert_eq!(rows[2].display_name(), "Waiting");
     assert_eq!(session.installed, 2);
     assert!(!session.refresh);
-    assert!(!session.menu_presented(&stack, 1), "the action did not change");
+    assert!(!session.menu_presented(&stack), "only a label changed");
 
     // The IDs and displayed titles alone do not identify a command.
     let mut update = definition();
     update.items[1].kind = Kind::Browse;
-    update.items[3].title = Some("Replay".into());
     update.items[3].sha256 = Some("cd".repeat(32));
     Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
     session.sync_view(&stack, &mut titles);
@@ -285,56 +283,75 @@ fn a_menu_edit_only_allows_commands_still_matching_the_presented_rows() {
     assert!(session.matches_presented_row(&stack[0], 0, &current[0]));
     assert!(!session.matches_presented_row(&stack[0], 1, &current[1]));
     assert!(!session.matches_presented_row(&stack[0], 3, &current[3]));
-    assert!(session.menu_presented(&stack, 1));
-    assert!(!session.menu_presented(&stack, 1));
+    assert!(session.menu_presented(&stack));
+    assert!(!session.menu_presented(&stack));
+}
+
+#[test]
+fn buffered_moves_cannot_target_a_replaced_command_behind_an_unchanged_cursor() {
+    let mut renamed = definition();
+    renamed.items[1].title = Some("Delete".into());
+    let mut actionable = definition();
+    actionable.items[2].kind = Kind::Action;
+    let mut replaced = definition();
+    replaced.items[3].sha256 = Some("cd".repeat(32));
+    for update in [renamed, actionable, replaced] {
+        let (mut session, _client, stack, _) = opened();
+        let mut titles = [None];
+        session.menu_presented(&stack);
+        Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
+        session.sync_view(&stack, &mut titles);
+        session.refresh_menu(&stack, &mut titles).unwrap();
+        let pick = &session.catalog.folders["tool"].definition.items[0];
+        assert!(session.matches_presented_row(&stack[0], 0, pick));
+        assert!(session.menu_presented(&stack));
+    }
 }
 
 #[test]
 fn a_removed_selection_stays_invalid_across_further_edits_until_presentation() {
-    let (mut session, _client, stack, rows) = opened();
-    session.menu_presented(&stack, 0);
+    let (mut session, _client, stack, _) = opened();
+    session.menu_presented(&stack);
     let mut titles = [None];
     let mut update = definition();
     update.items.swap(0, 1);
     Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
     session.sync_view(&stack, &mut titles);
-    session.invalidate_removed_selection(&rows, 0);
-    let moved = session.refresh_menu(&stack, &mut titles).unwrap();
-    assert!(session.presented_menu.is_some(), "pick is still present");
+    session.refresh_menu(&stack, &mut titles).unwrap();
+    assert!(session.presented_menu.is_none(), "pick moved before the next frame");
 
     let mut update = definition();
     update.items.swap_remove(0);
     Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
     session.sync_view(&stack, &mut titles);
-    session.invalidate_removed_selection(&moved, 1);
-    let fallback = session.refresh_menu(&stack, &mut titles).unwrap();
+    session.refresh_menu(&stack, &mut titles).unwrap();
     assert!(session.presented_menu.is_none());
 
     // Restoring the original definition does not make the old selection valid.
     Arc::make_mut(&mut session.catalog).apply(Edit::Update(definition())).unwrap();
     session.sync_view(&stack, &mut titles);
-    session.invalidate_removed_selection(&fallback, 1);
     session.refresh_menu(&stack, &mut titles).unwrap();
     let reset = &definition().items[1];
     assert!(!session.matches_presented_row(&stack[0], 1, reset));
-    assert!(session.menu_presented(&stack, 1));
+    assert!(session.menu_presented(&stack));
     assert!(session.matches_presented_row(&stack[0], 1, reset));
 }
 
 #[test]
 fn shortening_a_menu_invalidates_an_out_of_range_cursor_even_if_its_item_survives() {
     let (mut session, _client, stack, _) = opened();
-    session.menu_presented(&stack, 0);
+    session.menu_presented(&stack);
     let mut update = definition();
     update.items.swap(1, 3);
     Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
-    let moved = session.catalog.folders["tool"].rows();
+    session.sync_view(&stack, &mut [None]);
+    let moved = session.refresh_menu(&stack, &mut [None]).unwrap();
     assert_eq!(moved[3].display_name(), "Reset");
+    session.menu_presented(&stack);
     let mut update = definition();
     update.items.truncate(2);
     Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
     session.sync_view(&stack, &mut [None]);
-    session.invalidate_removed_selection(&moved, 3);
     assert!(session.presented_menu.is_none());
 }
 

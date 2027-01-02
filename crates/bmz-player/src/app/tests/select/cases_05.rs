@@ -754,36 +754,36 @@ fn acquisition_metadata_keeps_hashes_known_only_by_the_select_row() {
 fn select_skin_key_config_preserves_folder_history_for_return() {
     let original_folders = vec!["songs".to_string(), "songs/genre".to_string()];
     let original_indices = vec![3, 5];
-    let mut folders = original_folders.clone();
-    let mut indices = original_indices.clone();
+    let action = SelectListAction::key_config(&original_folders).unwrap();
+    assert!(action.is_navigation());
+    let entered =
+        prepare_select_list(&action, &original_folders, &original_indices, 7, None, |_| {
+            Ok((vec![SelectItem::SettingsBack], SelectModeFilter::All))
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(entered.folder_stack.last().map(String::as_str), Some(CONFIG_KEYS_PATH));
+    assert_eq!(entered.selected_index, 0);
 
-    assert!(crate::app::select_flow_navigation::push_key_config_folder_history(
-        &mut folders,
-        &mut indices,
-        7,
-    ));
-    assert_eq!(folders.last().map(String::as_str), Some(CONFIG_KEYS_PATH));
-    assert_eq!(indices.last(), Some(&7));
-
-    folders.pop();
-    let restored = indices.pop();
-    assert_eq!(folders, original_folders);
-    assert_eq!(indices, original_indices);
-    assert_eq!(restored, Some(7));
+    let returned = prepare_select_list(
+        &SelectListAction::Exit,
+        &entered.folder_stack,
+        &entered.selected_index_stack,
+        entered.selected_index,
+        None,
+        |_| Ok((vec![SelectItem::Chart(select_chart_row(1)); 9], SelectModeFilter::All)),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(returned.folder_stack, original_folders);
+    assert_eq!(returned.selected_index_stack, original_indices);
+    assert_eq!(returned.selected_index, 7);
 }
 
 #[test]
 fn select_skin_key_config_does_not_duplicate_current_key_config_folder() {
-    let mut folders = vec!["songs".to_string(), CONFIG_KEYS_PATH.to_string()];
-    let mut indices = vec![3, 5];
-
-    assert!(!crate::app::select_flow_navigation::push_key_config_folder_history(
-        &mut folders,
-        &mut indices,
-        7,
-    ));
-    assert_eq!(folders, ["songs", CONFIG_KEYS_PATH]);
-    assert_eq!(indices, [3, 5]);
+    let folders = vec!["songs".to_string(), CONFIG_KEYS_PATH.to_string()];
+    assert!(SelectListAction::key_config(&folders).is_none());
 }
 
 #[test]

@@ -83,6 +83,9 @@ impl WinitApp {
         } else {
             match self.select.folder_stack.last() {
                 None => String::new(),
+                Some(path) if external_folders::is_external_path(path) => {
+                    self.select.entered_folder_titles.last().cloned().flatten().unwrap_or_default()
+                }
                 Some(path) if path == FAVORITE_ROOT_PATH => "FAVORITE".to_string(),
                 Some(path) if path == FAVORITE_CHART_PATH => "FAVORITE CHART".to_string(),
                 Some(path) if path == FAVORITE_SONG_PATH => "FAVORITE SONG".to_string(),

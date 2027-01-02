@@ -178,6 +178,25 @@ impl Catalog {
 }
 
 impl Folder {
+    fn same_item_order(&self, other: &Self) -> bool {
+        let before = &self.definition.items;
+        let after = &other.definition.items;
+        self.path == other.path
+            && before.len() == after.len()
+            && before.iter().zip(after).all(|(a, b)| a.item == b.item)
+    }
+
+    fn accepts_buffered_input_from(&self, other: &Self) -> bool {
+        // A buffered move can precede a confirmation in the same input batch.
+        self.same_item_order(other)
+            && self
+                .definition
+                .items
+                .iter()
+                .zip(&other.definition.items)
+                .all(|(a, b)| a == b || (a.kind == Kind::Label && b.kind == Kind::Label))
+    }
+
     fn entry(&self, path: &str) -> Option<&Entry> {
         let key = path.strip_prefix(ITEM)?;
         self.definition.items.iter().find(|entry| entry.item == key)

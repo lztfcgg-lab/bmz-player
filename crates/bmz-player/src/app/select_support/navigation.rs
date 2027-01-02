@@ -46,6 +46,13 @@ pub(in crate::app) enum SelectListAction {
 }
 
 impl SelectListAction {
+    pub(in crate::app) fn key_config(stack: &[String]) -> Option<Self> {
+        stack
+            .last()
+            .is_none_or(|path| path != CONFIG_KEYS_PATH)
+            .then(|| Self::Enter(CONFIG_KEYS_PATH.to_string()))
+    }
+
     pub(in crate::app) fn is_navigation(&self) -> bool {
         matches!(
             self,

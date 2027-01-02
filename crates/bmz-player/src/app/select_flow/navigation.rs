@@ -211,21 +211,13 @@ impl WinitApp {
 
     pub(super) fn open_key_config_from_select(&mut self) {
         self.set_search_mode(false);
-        if !push_key_config_folder_history(
-            &mut self.select.folder_stack,
-            &mut self.select.selected_index_stack,
-            self.select.selected_index,
-        ) {
-            return;
+        // Keep the picker and its rows together until navigation succeeds.
+        // A skin's PLAY button must not start an old row as a settings item.
+        if let Some(action) = SelectListAction::key_config(&self.select.folder_stack)
+            && self.change_select_list(action)
+        {
+            tracing::info!("requested key config from select");
         }
-        self.select.entered_folder_titles.push(None);
-        self.reload_select_items();
-        self.select.selected_index = 0;
-        self.select.selection_generation = self.select.selection_generation.wrapping_add(1);
-        self.reset_selected_replay_slot();
-        self.restart_select_bar_timer_without_scroll(Instant::now());
-        self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
-        tracing::info!("opened key config from select");
     }
 
     pub(super) fn selected_chart_row(
@@ -1381,13 +1373,13 @@ impl WinitApp {
         }
     }
 
+    pub(super) fn cancel_folder_edits(&mut self) {
+        self.cancel_key_config_edit();
+        self.cancel_settings_edit();
+    }
+
     pub(super) fn exit_folder(&mut self) {
-        if self.select.key_config_edit.is_some() {
-            self.cancel_key_config_edit();
-        }
-        if self.select.settings_edit.is_some() {
-            self.cancel_settings_edit();
-        }
+        self.cancel_folder_edits();
         if !self.select.folder_stack.is_empty() {
             self.change_select_list(SelectListAction::Exit);
         } else if self.select.course_builder.is_some() {
@@ -1489,17 +1481,4 @@ pub(in crate::app) fn entered_folder_title(item: &SelectItem, path: &str) -> Opt
         }
         _ => None,
     }
-}
-
-pub(in crate::app) fn push_key_config_folder_history(
-    folder_stack: &mut Vec<String>,
-    selected_index_stack: &mut Vec<usize>,
-    selected_index: usize,
-) -> bool {
-    if folder_stack.last().is_some_and(|path| path == CONFIG_KEYS_PATH) {
-        return false;
-    }
-    selected_index_stack.push(selected_index);
-    folder_stack.push(CONFIG_KEYS_PATH.to_string());
-    true
 }

@@ -329,8 +329,9 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
 そのメニューの項目を差し替えます。別の行の `label` が更新され続けても、変わっていない
 `action` や `browse` はそのまま決定できます。選択中の行の位置や内容が変わったときは、
 新しい行を表示するまで決定を受け付けません。
-再描画の前に項目の並べ替えと削除が続き、選択中の `item` がなくなった場合も同様です。
-移動先の行が前の画面と同じ位置にあっても、その行が選択された状態を表示してから改めて決定してください。
+項目の追加・削除・並べ替えで `item` の並びが変わると、同じ方向キーでも移動先が変わることがあります。
+この場合は、カーソルを動かした後も、新しい一覧を表示するまで決定を受け付けません。
+項目の並びや操作内容が変わった場合、表示前に溜まった入力も破棄します。
 
 ウィンドウスレッドへの引き渡しを始めてから3秒以内に受け付けられなかった要求には、
 同じ `id` で次のように応答します。登録済みの定義と `revision` は変わりません。
@@ -389,6 +390,8 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
 同じフォルダーの更新前に確定した `folder.activated` は、`folder.updated` より先に送ります。
 更新後の項目の通知は、`folder.updated` の後に送ります。
 開いたとき、選択中の項目や定義が変わったとき、決定したとき、閉じたときに通知します。
+選曲ルートに戻った時点で、別のフォルダーの更新がまだ一覧に反映されていなくても `folder.closed` を送ります。
+続けて同じフォルダーを開くと、再び `folder.opened` と `folder.selection_changed` を送ります。
 選択中のフォルダーを解除した場合も、閉じた通知には最後に表示した定義の番号が付きます。
 項目の変化はフレーム単位で確認するため、途中の行が省略されることがあります。
 
@@ -459,7 +462,9 @@ RUST_MIN_STACK=33554432 xvfb-run -a cargo test -p bmz-player --locked --lib expa
 
 仮想フォルダーのテストでは、再描画なしでの登録、項目の更新と選択位置、決定後のカーソル移動、スキンの決定ボタン、
 アリーナ入退室時の切り替えを確認します。一覧の反映を遅らせたままメニューを更新して決定できることと、
-登録直後に一度だけ DB の読み込みに失敗しても表示が追いつくことも確認します。
+登録直後や切断時に一度だけ DB の読み込みに失敗しても表示が追いつくことも確認します。
+このほか、キーコンフィグへの移動中と切断時の入力、再描画前のカーソル移動、
+開き直したときの通知順、スクリーンショットに使う表示名を確認します。
 各テストに別のウィンドウイベントループを用意します。
 
 ```sh
@@ -472,6 +477,16 @@ for test in a_folder_edit_reaches_the_window_without_a_redraw \
     a_list_reload_cannot_bypass_a_deferred_menu_selection_check \
     a_late_refresh_cannot_move_the_cursor_off_a_new_menu_entry \
     a_failed_root_refresh_retries_a_registration_without_another_edit \
+    a_failed_disconnect_refresh_retries_without_keeping_tool_data \
+    a_root_load_started_before_disconnect_installs_only_native_rows \
+    returning_to_a_stale_root_closes_the_menu_before_immediate_reentry \
+    key_config::disconnect_leaves_no_key_listener_on_the_root_list \
+    key_config::opening_key_config_cannot_start_the_previous_browse_chart \
+    structure::moving_after_a_menu_reorder_requires_a_new_frame_to_confirm \
+    structure::wrapping_after_a_menu_shrinks_requires_a_new_frame_to_confirm \
+    structure::replacing_an_unselected_action_discards_buffered_navigation \
+    structure::moving_after_a_label_text_update_allows_immediate_confirmation \
+    titles::screenshot_folder_tracks_the_displayed_menu_and_browse_titles \
     a_late_browse_result_cannot_confirm_a_different_cursor_or_leave_the_folder \
     skin_confirmations_leave_the_session_mode_and_play_state_untouched \
     a_room_owns_select_until_leave_and_external_edits_survive
