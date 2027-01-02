@@ -42,6 +42,7 @@ impl WinitApp {
     pub(super) fn execute_select_skin_event(&mut self, event_id: i32, arg: i32) {
         // Lua custom events can request play without a fresh key or pointer event.
         if self.select_navigation_pending()
+            || self.external_branch_removed()
             || self.ui.egui.as_ref().is_some_and(EguiLayer::import_deletion_blocks_input)
             // The volumes of the mixer stay adjustable while something is decided in a room.
             || (self.arena_select_locked() && !(20..=29).contains(&event_id))

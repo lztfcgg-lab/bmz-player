@@ -321,6 +321,8 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
 
 登録すると選曲ルートの先頭に `folder` 順で並びます。更新時はタイトルと項目をまとめて置き換えます。
 項目は指定した順に表示し、同じ `item` があれば更新後もその行を選択します。
+メニューからキーコンフィグや検索結果を開いている間に並び順が変わった場合も、
+戻ったときに元の `item` が残っていればその行を選択します。
 登録・更新・解除の要求が届くと、ウィンドウスレッドを起こします。バックグラウンドで描画を
 制限していても、次の描画を待たずに処理します。後から届いた `release` や `cancel` が
 処理中の要求を追い越すことはありません。
@@ -347,8 +349,12 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
 同じ要求を送り直す必要はありません。演奏中に受けた変更は、選曲画面に戻ってから反映します。
 別のフォルダーの変更で操作を中断することはありません。
 
-- `browse` で曲を探している間は、更新後も同じ `item` が `browse` なら、開いている場所を保ちます。
-  その項目を削除したり種類を変えたりすると、項目の一覧に戻ります。フォルダー自体の解除時は選曲ルートに戻ります。
+- `browse` で曲を探している間は、同じ `item` が引き続き `browse` であれば、改名や並べ替えの後も開いている場所を保ちます。
+  その項目を一度でも削除したり種類を変えたりすると、項目の一覧に戻ります。
+  次の描画までに同じ `item` を `browse` に戻しても、前の一覧からは譜面を決定できません。
+  メニューから改めてその項目を開いてください。
+- 開いているフォルダーを解除すると、キーコンフィグからも選曲ルートに戻ります。
+  その際、キー入力の待ち受けは直ちに終了します。別のフォルダーの解除では中断しません。
 - 開始制御も有効な場合、`select` が成功すると、選んだ譜面を通常の選曲一覧で表示します。
   `browse` で既に同じ曲にカーソルがある場合も、ツールのフォルダーを閉じます。決定の通知は送りません。
 - [アリーナ](arena.md)への入室要求から退室までと、コースの作成中は、ツールのフォルダーを閉じて非表示にします。
@@ -463,8 +469,8 @@ RUST_MIN_STACK=33554432 xvfb-run -a cargo test -p bmz-player --locked --lib expa
 仮想フォルダーのテストでは、再描画なしでの登録、項目の更新と選択位置、決定後のカーソル移動、スキンの決定ボタン、
 アリーナ入退室時の切り替えを確認します。一覧の反映を遅らせたままメニューを更新して決定できることと、
 登録直後や切断時に一度だけ DB の読み込みに失敗しても表示が追いつくことも確認します。
-このほか、キーコンフィグへの移動中と切断時の入力、再描画前のカーソル移動、
-開き直したときの通知順、スクリーンショットに使う表示名を確認します。
+このほか、キーコンフィグへの移動中と解除・切断時の入力、同じ ID で作り直した `browse` の扱い、
+再描画前と子階層から戻ったときの選択位置、開き直したときの通知順、階層名とスクリーンショットの表示名を確認します。
 各テストに別のウィンドウイベントループを用意します。
 
 ```sh
@@ -480,13 +486,21 @@ for test in a_folder_edit_reaches_the_window_without_a_redraw \
     a_failed_disconnect_refresh_retries_without_keeping_tool_data \
     a_root_load_started_before_disconnect_installs_only_native_rows \
     returning_to_a_stale_root_closes_the_menu_before_immediate_reentry \
+    browse::recreating_a_picker_during_search_revokes_the_previous_chart \
+    browse::changing_a_picker_to_an_action_and_back_revokes_the_previous_chart \
+    browse::a_pending_entry_cannot_open_a_recreated_picker \
     key_config::disconnect_leaves_no_key_listener_on_the_root_list \
+    key_config::a_key_received_after_disconnect_cannot_commit_before_the_next_poll \
+    key_config::removing_the_current_folder_stops_key_capture_before_the_root_loads \
     key_config::opening_key_config_cannot_start_the_previous_browse_chart \
     structure::moving_after_a_menu_reorder_requires_a_new_frame_to_confirm \
     structure::wrapping_after_a_menu_shrinks_requires_a_new_frame_to_confirm \
     structure::replacing_an_unselected_action_discards_buffered_navigation \
     structure::moving_after_a_label_text_update_allows_immediate_confirmation \
     titles::screenshot_folder_tracks_the_displayed_menu_and_browse_titles \
+    titles::key_config_tracks_the_menu_title_and_returns_to_the_moved_item \
+    titles::search_results_track_the_menu_title_and_return_to_the_moved_item \
+    titles::key_config_inside_browse_tracks_both_ancestor_titles \
     a_late_browse_result_cannot_confirm_a_different_cursor_or_leave_the_folder \
     skin_confirmations_leave_the_session_mode_and_play_state_untouched \
     a_room_owns_select_until_leave_and_external_edits_survive

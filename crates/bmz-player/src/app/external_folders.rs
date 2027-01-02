@@ -76,6 +76,9 @@ struct Folder {
     definition: Definition,
     path: String,
     revision: u64,
+    // A menu row is selected by item ID. An open picker is valid only
+    // while that ID has continuously been a browse item.
+    browse_paths: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Default)]
@@ -157,9 +160,22 @@ impl Catalog {
                     || format!("{ROOT}{}:{revision}", definition.folder),
                     |folder| folder.path.clone(),
                 );
+                let browse_paths = definition
+                    .items
+                    .iter()
+                    .filter(|entry| entry.kind == Kind::Browse)
+                    .map(|entry| {
+                        let id = &entry.item;
+                        let path = previous
+                            .and_then(|folder| folder.browse_paths.get(id))
+                            .cloned()
+                            .unwrap_or_else(|| format!("{ITEM}{id}:{revision}"));
+                        (id.clone(), path)
+                    })
+                    .collect();
                 self.folders.insert(
                     definition.folder.clone(),
-                    Arc::new(Folder { definition, path, revision }),
+                    Arc::new(Folder { definition, path, revision, browse_paths }),
                 );
             }
         }
@@ -207,6 +223,12 @@ impl Folder {
         self.entry(path)
     }
 
+    fn browse_entry(&self, path: &str) -> Option<&Entry> {
+        let (row, _) = path.rsplit_once(':')?;
+        let entry = self.entry(row)?;
+        (self.browse_paths.get(&entry.item)? == path).then_some(entry)
+    }
+
     fn rows(&self) -> Vec<SelectItem> {
         self.definition
             .items
@@ -225,6 +247,7 @@ enum View<'a> {
     Root(u64),
     Menu(&'a Folder),
     Browse(&'a Folder, &'a Entry),
+    Shortcut(&'a Folder),
     Native,
     Removed,
 }
@@ -241,12 +264,13 @@ impl<'a> View<'a> {
             return Self::Removed;
         };
         let Some(path) = stack.get(1) else { return Self::Menu(folder) };
-        // Key configuration and searches can be opened directly from a menu.
-        if in_settings_stack(stack) || parse_search_query(path).is_some() {
-            return Self::Native;
+        // Settings beneath a picker still depend on that picker. Only a
+        // shortcut taken directly from the menu has no browse ancestor.
+        if in_settings_stack(&stack[..2]) || parse_search_query(path).is_some() {
+            return Self::Shortcut(folder);
         }
-        match folder.entry(path) {
-            Some(entry) if entry.kind == Kind::Browse => Self::Browse(folder, entry),
+        match folder.browse_entry(path) {
+            Some(entry) => Self::Browse(folder, entry),
             _ => Self::Removed,
         }
     }
@@ -255,7 +279,7 @@ impl<'a> View<'a> {
         match self {
             Self::Root(revision) => Some(*revision),
             Self::Menu(folder) => Some(folder.revision),
-            Self::Native | Self::Browse(..) => Some(0),
+            Self::Native | Self::Shortcut(_) | Self::Browse(..) => Some(0),
             Self::Removed => None,
         }
     }
@@ -273,7 +297,7 @@ pub(super) fn menu(
     config: &AppConfig,
 ) -> Option<Vec<SelectItem>> {
     match View::resolve(catalog, stack) {
-        View::Native | View::Root(_) => None,
+        View::Native | View::Shortcut(_) | View::Root(_) => None,
         View::Removed => Some(Vec::new()),
         View::Browse(..) => {
             (stack.len() == 2).then(|| root_folder_items(&enabled_root_paths(config)))

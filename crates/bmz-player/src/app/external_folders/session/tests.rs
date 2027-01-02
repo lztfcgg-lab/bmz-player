@@ -50,7 +50,7 @@ fn selector_preserves_the_menu_order_and_exits_an_obsolete_browse_branch() {
     );
     assert_eq!(items[0].display_name(), "Select");
     assert_eq!(items[3].display_name(), "ab".repeat(32));
-    stack.push(format!("{ITEM}pick"));
+    stack.push(session.catalog.folders["tool"].browse_paths["pick"].clone());
     let rows = menu(Some(&session.catalog), &stack, &config).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].display_name(), "enabled");
@@ -233,8 +233,9 @@ async fn an_applied_edit_waits_for_earlier_notifications_even_after_its_deadline
 #[test]
 fn revisions_track_only_the_rows_visible_at_each_depth() {
     let (mut session, _client, menu, _) = opened();
-    let picker = [menu[0].clone(), format!("{ITEM}pick"), "songs".into()];
     let catalog = Arc::make_mut(&mut session.catalog);
+    let picker =
+        [menu[0].clone(), catalog.folders["tool"].browse_paths["pick"].clone(), "songs".into()];
     assert_eq!(list_revision(Some(catalog), &[]), Some(1));
     assert_eq!(list_revision(Some(catalog), &menu), Some(1));
     assert_eq!(list_revision(Some(catalog), &picker), Some(0));
@@ -250,6 +251,10 @@ fn revisions_track_only_the_rows_visible_at_each_depth() {
     catalog.apply(Edit::Update(def)).unwrap();
     assert_eq!(list_revision(Some(catalog), &[]), Some(3));
     assert_eq!(list_revision(Some(catalog), &picker), None);
+    catalog.apply(Edit::Update(definition())).unwrap();
+    assert_eq!(list_revision(Some(catalog), &picker), None);
+    let fresh = [menu[0].clone(), catalog.folders["tool"].browse_paths["pick"].clone()];
+    assert_eq!(list_revision(Some(catalog), &fresh), Some(0));
     catalog.apply(Edit::Remove("tool".into())).unwrap();
     assert_eq!(list_revision(Some(catalog), &[]), Some(0));
     catalog.apply(Edit::Register(definition())).unwrap();
@@ -411,7 +416,7 @@ fn browse_observation_does_not_forward_native_paths() {
         let actual = serde_json::to_value(client.event()).unwrap();
         assert_eq!(actual, json!({"event":event,"folder":"tool","revision":1,"item":"pick"}));
     }
-    stack.push(format!("{ITEM}pick"));
+    stack.push(session.catalog.folders["tool"].browse_paths["pick"].clone());
     stack.push("private".into());
     session.installed(0, &stack, &mut [None, None, None]);
     session.observe(&stack, Some(&row("local-path".into(), "do not forward")), 0);
@@ -430,7 +435,7 @@ fn browse_observation_does_not_forward_native_paths() {
 fn revisiting_or_replacing_a_browse_row_revokes_its_check() {
     use crate::app::tests::select_chart_row;
     let (mut session, mut client, mut stack, _) = opened();
-    stack.extend([format!("{ITEM}pick"), "songs".into()]);
+    stack.extend([session.catalog.folders["tool"].browse_paths["pick"].clone(), "songs".into()]);
     session.installed(0, &stack, &mut [None, None, None]);
     let selected = SelectItem::Chart(select_chart_row(1));
     let replacement = SelectItem::Chart(select_chart_row(2));

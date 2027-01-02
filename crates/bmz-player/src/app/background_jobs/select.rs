@@ -309,6 +309,13 @@ impl WinitApp {
             &self.select.select_items,
             &mut self.select.entered_folder_titles,
         );
+        if folder_changed && let Some(session) = &mut self.integrations.external_folders {
+            session.track_menu_cursor(
+                &self.select.folder_stack,
+                &self.select.select_items,
+                &mut prepared,
+            );
+        }
         self.select.folder_stack = prepared.folder_stack;
         if let Some(session) = &mut self.integrations.external_folders {
             session.installed(

@@ -514,7 +514,7 @@ impl WinitApp {
     }
 
     pub(super) fn handle_select_row_click(&mut self, row_index: u32, button: MouseButton) {
-        if self.arena_select_locked() {
+        if self.arena_select_locked() || self.external_branch_removed() {
             return;
         }
         if self.select.ir_battle.active {

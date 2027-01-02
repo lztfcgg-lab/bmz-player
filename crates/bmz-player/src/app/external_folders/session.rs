@@ -1,7 +1,8 @@
 use super::*;
 use crate::app::chart_query::{ChartInfo, Query, QueryError};
 use crate::app::{
-    AppUserEvent, SelectListAction, WinitApp, restored_select_index, select_item_key,
+    AppUserEvent, PreparedSelectList, SelectItemKey, SelectListAction, WinitApp,
+    restored_select_index, select_item_key,
 };
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -103,6 +104,7 @@ pub(in crate::app) struct Session {
     catalog: Arc<Catalog>,
     installed: u64,
     presented_menu: Option<Arc<Folder>>,
+    return_item: Option<String>,
     visible: bool,
     refresh: bool,
     retry_after: Option<Instant>,
@@ -122,6 +124,7 @@ pub(in crate::app) fn channel(
             catalog: Arc::default(),
             installed: 0,
             presented_menu: None,
+            return_item: None,
             visible: true,
             refresh: false,
             retry_after: None,
@@ -137,6 +140,29 @@ pub(in crate::app) fn channel(
 impl Session {
     pub(in crate::app) fn cancel_check(&mut self) {
         self.pending = None;
+    }
+
+    /// Save the actual menu row when installing a child. Search and key
+    /// configuration have no menu row of their own, and a picker path
+    /// includes the revision at which the picker was created.
+    pub(in crate::app) fn track_menu_cursor(
+        &mut self,
+        stack: &[String],
+        rows: &[SelectItem],
+        next: &mut PreparedSelectList,
+    ) {
+        if !in_tool_folder(stack) || stack.first() != next.folder_stack.first() {
+            self.return_item = None;
+        } else if stack.len() == 1 && next.folder_stack.len() > 1 {
+            self.return_item = next.selected_index_stack.get(1).and_then(|&index| {
+                let SelectItem::Folder { path, .. } = rows.get(index)? else { return None };
+                Some(path.clone())
+            });
+        } else if next.folder_stack.len() == 1
+            && let Some(path) = self.return_item.take()
+        {
+            next.selected_key = Some(SelectItemKey::Folder(path));
+        }
     }
 
     pub(in crate::app) fn installed(
@@ -169,7 +195,7 @@ impl Session {
             return;
         }
         self.retry_after = None;
-        if let View::Menu(folder) | View::Browse(folder, _) = view
+        if let View::Menu(folder) | View::Browse(folder, _) | View::Shortcut(folder) = view
             && let Some(title) = titles.first_mut()
         {
             *title = Some(folder.definition.title.clone());
@@ -394,11 +420,15 @@ impl WinitApp {
                 Some(SelectItem::Folder { path, .. }) if is_external_path(path))
     }
 
+    pub(in crate::app) fn external_branch_removed(&self) -> bool {
+        let stack = &self.select.folder_stack;
+        in_tool_folder(stack)
+            && list_revision(self.external_folder_catalog().map(Arc::as_ref), stack).is_none()
+    }
+
     pub(in crate::app) fn poll_external_folders(&mut self) {
         let visible = self.tool_folders_allowed();
         let ready = visible && self.select_scene_ready() && !self.search_text_active();
-        let can_load = self.select_list_load_allowed();
-        let can_refresh = ready || (!visible && can_load);
         let Some(session) = &mut self.integrations.external_folders else { return };
         if !session.connected() {
             // Release tool data immediately. Keep the refresh and its retry
@@ -406,18 +436,16 @@ impl WinitApp {
             if session.catalog.revision != 0 {
                 session.catalog = Arc::default();
                 session.presented_menu = None;
+                session.return_item = None;
                 session.observed = None;
                 session.cancel_check();
                 session.retry_after = None;
             }
             session.refresh = session.installed != 0 || in_tool_folder(&self.select.folder_stack);
-            if self.select.list_loader.loading() {
-                return;
-            }
-            if !session.refresh {
+            if !session.refresh && !self.select.list_loader.loading() {
                 self.integrations.external_folders = None;
-            } else if can_load && session.refresh_due(Instant::now()) {
-                self.reload_select_items();
+            } else {
+                self.refresh_external_list(false);
             }
             return;
         }
@@ -452,10 +480,28 @@ impl WinitApp {
                 return;
             }
         }
-        // Only installation satisfies the request. An in-flight load may fail,
-        // be cancelled or install an older snapshot.
-        if can_refresh && !self.select.list_loader.loading() && session.refresh_due(Instant::now())
-        {
+        self.refresh_external_list(ready);
+    }
+
+    fn refresh_external_list(&mut self, ready: bool) {
+        let Some(session) = &self.integrations.external_folders else { return };
+        if !session.refresh {
+            return;
+        }
+        // Settings block ordinary refreshes. If their parent is gone, stop
+        // listening immediately, even if the worker is busy or the DB is down.
+        let removed_settings =
+            in_settings_stack(&self.select.folder_stack) && self.external_branch_removed();
+        let can_refresh = ready
+            || ((removed_settings || !session.visible || !session.connected())
+                && self.select_list_load_allowed());
+        let reload = can_refresh
+            && !self.select.list_loader.loading()
+            && session.refresh_due(Instant::now());
+        if removed_settings {
+            self.cancel_folder_edits();
+        }
+        if reload {
             self.reload_select_items();
         }
     }
@@ -474,7 +520,7 @@ impl WinitApp {
         }
         if in_settings_stack(stack) || stack.get(1).is_some_and(|p| parse_search_query(p).is_some())
         {
-            return false;
+            return self.external_branch_removed();
         }
         if !self.tool_folders_allowed() || !self.select_scene_ready() || self.search_text_active() {
             return true;
@@ -491,11 +537,8 @@ impl WinitApp {
             return true;
         }
         let Some(focus) = &session.observed else { return true };
-        let Some(entry) = session
-            .catalog
-            .folder(&stack[0])
-            .and_then(|folder| folder.definition.items.iter().find(|e| e.item == focus.item))
-        else {
+        let Some(folder) = session.catalog.folder(&stack[0]) else { return true };
+        let Some(entry) = folder.definition.items.iter().find(|e| e.item == focus.item) else {
             return true;
         };
         // Input from a skin can arrive after an edit but before presentation.
@@ -517,6 +560,12 @@ impl WinitApp {
                     return true;
                 };
                 Query::Lookup(hash)
+            }
+            Kind::Browse if stack.len() == 1 => {
+                if let Some(path) = folder.browse_paths.get(&entry.item).cloned() {
+                    self.change_select_list(SelectListAction::Enter(path));
+                }
+                return true;
             }
             Kind::Browse => match row {
                 Some(SelectItem::Folder { .. }) => return false,

@@ -420,6 +420,11 @@ impl WinitApp {
     }
 
     pub(super) fn commit_key_config_edit(&mut self) {
+        // A captured input may be delivered after EOF but before the list poll.
+        if self.external_branch_removed() {
+            self.cancel_key_config_edit();
+            return;
+        }
         let Some(session) = self.select.key_config_edit.take() else {
             return;
         };
@@ -650,7 +655,7 @@ impl WinitApp {
     }
 
     pub(super) fn route_settings_control(&mut self, input: &ResolvedInput) -> bool {
-        if self.arena_select_locked() {
+        if self.arena_select_locked() || self.external_branch_removed() {
             return true;
         }
         let control = input.scene();

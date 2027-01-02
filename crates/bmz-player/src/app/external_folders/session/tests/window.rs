@@ -6,6 +6,7 @@ use crate::app::{ChartJumpTarget, SelectMove, SessionMode, in_settings_stack};
 use bmz_arena_proto::{AttemptId, Phase};
 use bmz_gameplay::input::backend::{DeviceTimestamp, monotonic_timestamp_ns};
 
+mod browse;
 mod key_config;
 mod structure;
 mod titles;
