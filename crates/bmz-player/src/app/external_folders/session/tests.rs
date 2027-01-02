@@ -290,6 +290,55 @@ fn a_menu_edit_only_allows_commands_still_matching_the_presented_rows() {
 }
 
 #[test]
+fn a_removed_selection_stays_invalid_across_further_edits_until_presentation() {
+    let (mut session, _client, stack, rows) = opened();
+    session.menu_presented(&stack, 0);
+    let mut titles = [None];
+    let mut update = definition();
+    update.items.swap(0, 1);
+    Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
+    session.sync_view(&stack, &mut titles);
+    session.invalidate_removed_selection(&rows, 0);
+    let moved = session.refresh_menu(&stack, &mut titles).unwrap();
+    assert!(session.presented_menu.is_some(), "pick is still present");
+
+    let mut update = definition();
+    update.items.swap_remove(0);
+    Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
+    session.sync_view(&stack, &mut titles);
+    session.invalidate_removed_selection(&moved, 1);
+    let fallback = session.refresh_menu(&stack, &mut titles).unwrap();
+    assert!(session.presented_menu.is_none());
+
+    // Restoring the original definition does not make the old selection valid.
+    Arc::make_mut(&mut session.catalog).apply(Edit::Update(definition())).unwrap();
+    session.sync_view(&stack, &mut titles);
+    session.invalidate_removed_selection(&fallback, 1);
+    session.refresh_menu(&stack, &mut titles).unwrap();
+    let reset = &definition().items[1];
+    assert!(!session.matches_presented_row(&stack[0], 1, reset));
+    assert!(session.menu_presented(&stack, 1));
+    assert!(session.matches_presented_row(&stack[0], 1, reset));
+}
+
+#[test]
+fn shortening_a_menu_invalidates_an_out_of_range_cursor_even_if_its_item_survives() {
+    let (mut session, _client, stack, _) = opened();
+    session.menu_presented(&stack, 0);
+    let mut update = definition();
+    update.items.swap(1, 3);
+    Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
+    let moved = session.catalog.folders["tool"].rows();
+    assert_eq!(moved[3].display_name(), "Reset");
+    let mut update = definition();
+    update.items.truncate(2);
+    Arc::make_mut(&mut session.catalog).apply(Edit::Update(update)).unwrap();
+    session.sync_view(&stack, &mut [None]);
+    session.invalidate_removed_selection(&moved, 3);
+    assert!(session.presented_menu.is_none());
+}
+
+#[test]
 fn a_label_edit_reply_cannot_overtake_a_queued_confirmation() {
     let (mut session, mut client, stack, rows) = opened();
     session.observe(&stack, rows.get(1), 0);

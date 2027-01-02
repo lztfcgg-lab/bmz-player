@@ -329,6 +329,8 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
 そのメニューの項目を差し替えます。別の行の `label` が更新され続けても、変わっていない
 `action` や `browse` はそのまま決定できます。選択中の行の位置や内容が変わったときは、
 新しい行を表示するまで決定を受け付けません。
+再描画の前に項目の並べ替えと削除が続き、選択中の `item` がなくなった場合も同様です。
+移動先の行が前の画面と同じ位置にあっても、その行が選択された状態を表示してから改めて決定してください。
 
 ウィンドウスレッドへの引き渡しを始めてから3秒以内に受け付けられなかった要求には、
 同じ `id` で次のように応答します。登録済みの定義と `revision` は変わりません。
@@ -465,6 +467,9 @@ for test in a_folder_edit_reaches_the_window_without_a_redraw \
     menu_edits_preserve_focus_and_do_not_reload_an_unrelated_list \
     continuous_label_updates_allow_confirmation_before_a_slow_refresh_finishes \
     removing_the_selected_tail_cannot_activate_the_unchanged_row_above_it \
+    reordering_then_removing_the_selected_item_requires_a_new_frame \
+    a_deferred_menu_edit_checks_the_selection_at_installation \
+    a_list_reload_cannot_bypass_a_deferred_menu_selection_check \
     a_late_refresh_cannot_move_the_cursor_off_a_new_menu_entry \
     a_failed_root_refresh_retries_a_registration_without_another_edit \
     a_late_browse_result_cannot_confirm_a_different_cursor_or_leave_the_folder \

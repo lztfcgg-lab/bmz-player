@@ -300,6 +300,12 @@ impl WinitApp {
         );
         self.select.folder_stack = prepared.folder_stack;
         if let Some(session) = &mut self.integrations.external_folders {
+            if !folder_changed {
+                session.invalidate_removed_selection(
+                    &self.select.select_items,
+                    self.select.selected_index,
+                );
+            }
             session.installed(
                 loaded.folder_revision,
                 &self.select.folder_stack,

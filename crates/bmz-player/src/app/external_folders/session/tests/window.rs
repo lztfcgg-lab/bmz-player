@@ -53,8 +53,18 @@ fn edit(app: &mut WinitApp, client: &mut Client, edit: Edit) -> u64 {
 }
 
 fn start(app: &mut WinitApp) -> Client {
+    start_with_menu(app, definition())
+}
+
+fn three_items() -> Definition {
+    let mut menu = definition();
+    menu.items.truncate(3);
+    menu
+}
+
+fn start_with_menu(app: &mut WinitApp, menu: Definition) -> Client {
     let mut client = app.connect_external_folders();
-    assert_eq!(edit(app, &mut client, Edit::Register(definition())), 1);
+    assert_eq!(edit(app, &mut client, Edit::Register(menu)), 1);
     finish_select_list_load(app);
     assert_eq!(app.select.select_items[0].display_name(), "練習");
     app.select.selected_index = 0;
@@ -140,6 +150,85 @@ fn removing_the_selected_tail_cannot_activate_the_unchanged_row_above_it() {
         let event = client.event();
         assert_eq!(event.event, "folder.activated");
         assert_eq!(event.focus.item, "reset");
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn reordering_then_removing_the_selected_item_requires_a_new_frame() {
+    with_select_app(|mut app, _, _| {
+        let mut client = start_with_menu(&mut app, three_items());
+        // The last frame showed [pick, reset, tips] with pick selected.
+        let mut reordered = three_items();
+        reordered.items.swap(0, 1);
+        assert_eq!(edit(&mut app, &mut client, Edit::Update(reordered)), 2);
+        assert_eq!(app.select.selected_index, 1);
+        let moved = client.event();
+        assert_eq!(moved.event, "folder.selection_changed");
+        assert_eq!((moved.focus.item.as_str(), moved.focus.revision), ("pick", 2));
+
+        // [tips, reset] leaves reset at its original index, now under the cursor.
+        let mut removed = three_items();
+        removed.items.swap_remove(0);
+        assert_eq!(edit(&mut app, &mut client, Edit::Update(removed)), 3);
+        assert_eq!(app.select.selected_index, 1);
+        let changed = client.event();
+        assert_eq!(changed.event, "folder.selection_changed");
+        assert_eq!((changed.focus.item.as_str(), changed.focus.revision), ("reset", 3));
+        app.enter_or_play_selected();
+        assert!(client.outgoing.is_empty(), "reset was never shown as selected");
+        let buffered = DeviceTimestamp::MonotonicNs(monotonic_timestamp_ns());
+        app.render_current_scene(None);
+        assert!(app.select_navigation_blocks_buffered_input(buffered));
+        app.enter_or_play_selected();
+        let activated = client.event();
+        assert_eq!(activated.event, "folder.activated");
+        assert_eq!((activated.focus.item.as_str(), activated.focus.revision), ("reset", 3));
+        assert!(client.outgoing.is_empty());
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn a_deferred_menu_edit_checks_the_selection_at_installation() {
+    check_deferred_selection(false);
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn a_list_reload_cannot_bypass_a_deferred_menu_selection_check() {
+    check_deferred_selection(true);
+}
+
+fn check_deferred_selection(reload: bool) {
+    with_select_app(|mut app, _, _| {
+        let mut client = start_with_menu(&mut app, three_items());
+        let mut reordered = three_items();
+        reordered.items.swap(0, 1);
+        assert_eq!(edit(&mut app, &mut client, Edit::Update(reordered)), 2);
+        assert_eq!(client.event().focus.item, "pick");
+        app.move_selection(SelectMove::First);
+        app.select.select_option_panel = 1;
+        let mut removed = three_items();
+        removed.items.swap_remove(0);
+        assert_eq!(edit(&mut app, &mut client, Edit::Update(removed)), 3);
+        assert_eq!(app.select.select_items[0].display_name(), "Reset");
+        // The old list is still installed. Move back to pick before the deferred refresh.
+        app.move_selection(SelectMove::Next);
+        if reload {
+            app.reload_select_items();
+            assert!(app.select.list_loader.loading());
+            finish_select_list_load(&mut app);
+            assert_eq!(app.select.select_items[0].display_name(), "Start here");
+        }
+        app.select.select_option_panel = 0;
+        app.poll_external_folders();
+        assert_eq!(client.event().focus.item, "reset");
+        app.enter_or_play_selected();
+        assert!(client.outgoing.is_empty());
+        app.render_current_scene(None);
+        app.enter_or_play_selected();
+        assert_eq!(client.event().event, "folder.activated");
     });
 }
 

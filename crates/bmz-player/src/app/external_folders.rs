@@ -183,6 +183,11 @@ impl Folder {
         self.definition.items.iter().find(|entry| entry.item == key)
     }
 
+    fn entry_for_row(&self, row: Option<&SelectItem>) -> Option<&Entry> {
+        let SelectItem::Folder { path, .. } = row? else { return None };
+        self.entry(path)
+    }
+
     fn rows(&self) -> Vec<SelectItem> {
         self.definition
             .items

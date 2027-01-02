@@ -184,6 +184,26 @@ impl Session {
         Some(rows)
     }
 
+    pub(in crate::app) fn invalidate_removed_selection(
+        &mut self,
+        rows: &[SelectItem],
+        index: usize,
+    ) {
+        if !self.refresh {
+            return;
+        }
+        // Earlier edits may have moved the cursor since the last frame. If the
+        // current ID is gone, restoring by index can target an unchanged row
+        // that was never shown as selected.
+        let Some(menu) = &self.presented_menu else { return };
+        if self.catalog.folder(&menu.path).is_none_or(|updated| {
+            index >= updated.definition.items.len()
+                || updated.entry_for_row(rows.get(index)).is_none()
+        }) {
+            self.presented_menu = None;
+        }
+    }
+
     fn matches_presented_row(&self, path: &str, index: usize, entry: &Entry) -> bool {
         self.presented_menu.as_ref().is_some_and(|menu| {
             menu.path == path && menu.definition.items.get(index) == Some(entry)
@@ -296,13 +316,9 @@ impl Session {
         if view.revision() != Some(self.installed) {
             return;
         }
-        let (folder, entry) = match (view, row) {
-            (View::Browse(folder, entry), _) => (folder, entry),
-            (View::Menu(folder), Some(SelectItem::Folder { path, .. }))
-                if let Some(entry) = folder.entry(path) =>
-            {
-                (folder, entry)
-            }
+        let (folder, entry) = match view {
+            View::Browse(folder, entry) => (folder, entry),
+            View::Menu(folder) if let Some(entry) = folder.entry_for_row(row) => (folder, entry),
             _ => {
                 if self.observed.is_some() {
                     self.close();
@@ -405,16 +421,9 @@ impl WinitApp {
         if edited || session.visible != visible {
             session.visible = visible;
             session.sync_view(&self.select.folder_stack, &mut self.select.entered_folder_titles);
-            // A shorter menu can clamp the cursor onto a row whose own
-            // definition is unchanged. It wasn't the previous input target.
-            if let Some(menu) = &session.presented_menu
-                && session.catalog.folder(&menu.path).is_none_or(|updated| {
-                    self.select.selected_index >= updated.definition.items.len()
-                })
-            {
-                session.presented_menu = None;
-            }
         }
+        // A deferred refresh can resume with a different cursor.
+        session.invalidate_removed_selection(&self.select.select_items, self.select.selected_index);
         if !visible {
             if session.observed.is_some() {
                 session.close();
