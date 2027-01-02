@@ -42,6 +42,32 @@ fn a_revoked_picker_is_busy_for_chart_queries_and_start_control_until_replaced()
 
 #[test]
 #[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn removing_a_picker_blocks_native_and_lr2_mixer_buttons_until_refresh() {
+    with_select_app(|mut app, _, _| {
+        let mut client = browse_chart(&mut app);
+        let lr2_eq = bmz_render::skin::LR2_BUTTON_BASE + 29;
+        let eq = app.boot.profile_config.audio_mix.mixer.eq_enabled;
+        app.execute_select_skin_event(29, 1);
+        assert_eq!(app.boot.profile_config.audio_mix.mixer.eq_enabled, !eq);
+
+        assert_eq!(edit(&mut app, &mut client, Edit::Remove("tool".into())), 2);
+        assert_eq!(client.event().event, "folder.closed");
+        // The return runs as a refresh, so the navigation lock alone cannot block these.
+        assert!(!app.select_navigation_pending());
+        assert!(app.select_skin_event_blocked());
+        for event in [29, lr2_eq] {
+            app.execute_select_skin_event(event, 1);
+            assert_eq!(app.boot.profile_config.audio_mix.mixer.eq_enabled, !eq);
+        }
+        finish_select_list_load(&mut app);
+        assert!(app.select.folder_stack.is_empty());
+        app.execute_select_skin_event(lr2_eq, 1);
+        assert_eq!(app.boot.profile_config.audio_mix.mixer.eq_enabled, eq);
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
 fn removing_a_picker_blocks_scroll_and_chart_tools_while_the_old_rows_are_visible() {
     use winit::event::MouseScrollDelta;
 

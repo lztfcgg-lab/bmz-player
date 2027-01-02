@@ -71,6 +71,7 @@ pub(super) fn course_result_summary_for_skin(course: &CourseResultSummary) -> Re
         skin_attempt: bmz_render::snapshot::SkinAttemptState {
             // Per-chart best options do not describe an aggregate course best.
             best_score_options: None,
+            chart_records: Default::default(),
             ..last.map_or_else(Default::default, |summary| summary.skin_attempt)
         },
         effective_target_name,
@@ -297,6 +298,7 @@ pub(super) fn debug_boot_finished_play_session() -> FinishedPlaySession {
     };
     let course_max_combo = result.score.max_combo;
     FinishedPlaySession {
+        chart_path: None,
         comparisons: Vec::new(),
         display_index: 0,
         conditional_reference_total: None,

@@ -48,6 +48,8 @@ pub struct ComparisonResult {
 
 #[derive(Debug, Clone)]
 pub struct FinishedPlaySession {
+    /// The actual file or archive entry loaded for this play, before later rescans.
+    pub(crate) chart_path: Option<std::path::PathBuf>,
     pub comparisons: Vec<ComparisonResult>,
     pub display_index: usize,
     /// Initial DEFAULT count, for replacing this stage's course-wide estimate.
@@ -483,6 +485,7 @@ impl FinishSessionSnapshot {
                 ghost_display: 0,
                 display_rule_index: None,
                 best_score_options: None,
+                chart_records: Default::default(),
                 keys: applied_arrange.skin_keys(session.key_modes()),
                 source_ln_profile_bits: Some(crate::skin_extension::source_ln_profile_bits(
                     source_ln_profile,
@@ -920,6 +923,7 @@ fn finish_session_snapshot_result(
         }
     }
     Ok(FinishedPlaySession {
+        chart_path: ir_privacy.source,
         comparisons,
         display_index: 0,
         conditional_reference_total: snapshot.reference_total,

@@ -98,6 +98,7 @@ GET    /api/v1/scores/{id}/replay/raw          # リプレイ本体のdownload
 ```http
 GET    /api/v1/charts                          # 譜面の一覧（?q=でタイトル検索）
 GET    /api/v1/charts/{sha256}                 # 詳細 + play_count / clear_countの集計
+PUT    /api/v1/charts/{sha256}/info            # 公開譜面の説明文とリンクを共同編集
 GET    /api/v1/charts/{sha256}/ranking         # ランキング
 GET    /api/v1/charts/{sha256}/self-scores     # 自分の履歴
 GET    /api/v1/charts/{sha256}/self-scores-summary # 削除前の区分別件数と履歴の版
@@ -161,6 +162,7 @@ GET    /api/v1/admin/moderation/audit-logs     # 管理者: 監査ログ（?targ
 - refresh tokenはrotation方式です。BMZ Player側はプロセス内のmutexでrefreshを直列化します。サーバーは直前に`rotated`になったtokenの再利用を並行retryとみなし、新しいtokenを含むsession全体の失効はしません。
 - BMZ IRのログインとrefreshの応答は`provider_key`を返します。BMZ Playerはこの値を、credentials・device key・`ir_score_jobs.provider`・`primary_provider`の識別子に使います。ローカルのIRは`bmz-dev`、本番のIRは`bmz`を返します。サーバー側では`NUXT_IR_PROVIDER_KEY`で明示的に変更できます。
 - 認証情報には接続先のorigin（scheme、host、port）を保存します。設定行のoriginが保存値と異なる場合、その行は未ログインとして扱います。ログアウトで別originの認証情報を削除することはありません。
+- `ir logout --provider KEY` は `ir status` に表示されるキーと完全に一致する設定を優先します。省略時は `bmz-official` です。組み込みの別名（`bmz` / `bmz-official`、`bms-ir` / `bmsir` / `bms_ir`、`rian-ir` / `rianir`）だけが代替候補です。該当する設定がない場合や候補が複数ある場合は、設定と認証情報を変更せずにエラーを返します。
 - CLIと設定画面では、ログイン・ログアウトの保存時に`profile.toml.lock`を取得し、読み込み後に別のプロセスが設定を変更していないか確認します。競合した場合は設定と認証情報を変更せずに終了します。最新のプロファイルを読み直してから操作をやり直してください。認証情報の保存・削除に失敗した場合は、元の`profile.toml`を復元します。
 - 通信中は設定ファイルのロックを保持しません。BMZ IRのCLIログアウトでは、ローカルの保存が成功した後に、削除したセッションだけをサーバーで失効させます。失効要求が失敗した場合は警告を表示します。設定画面のログアウトはローカルの認証情報のみを削除します。
 - `bmz` / `bmz-official`、`bms-ir`、`rian-ir` はそれぞれ組み込みの既定originで使います。有効な別の設定行と同じキーを異なるoriginで使うログインも拒否します。カスタムBMZ IRには組み込みと異なる`provider_key`を設定してください。
@@ -611,6 +613,14 @@ rank=7, scope_rank=2  ライバル
 - `score.source_score_ids`は、EXスコア・クリア・最大コンボ・BP・CBのそれぞれの最良値を記録したscoreです。
 
 ## 譜面
+
+譜面詳細の先頭にはモード・レベル・ノーツ数・プレイ数・クリア数を等幅の5列で表示します。その下に難易度表、共同編集した情報、外部サービス、MD5・SHA256をまとめ、YouTubeプレイヤーは表の直下に折りたたまず表示します。
+
+公開譜面の詳細画面で、ログインしたユーザーが説明文1欄（最大2000文字）と本体・差分・動画のリンクを共同編集できます。URLは1行に1件、各種10件まで、HTTPまたはHTTPSのみです。空欄で保存するとその項目を削除します。
+
+差分が本体に含まれる場合は「同梱」にチェックを入れます。保存すると差分URLを置き換え、既存の差分欄に`["同梱"]`を保存します。動画は外部リンクで表示し、YouTubeの動画URL（短縮URL、Shorts、ライブ、埋め込み形式を含む）にはページ内プレイヤーも表示します。
+
+詳細APIの `info` は未編集時に `null` です。更新時は `revision`（初回は0）、`description`、URL配列の `body`、`diff`、`video` をまとめて送ります。保存すると版番号が1増え、競合時は409を返します。編集者IDと各版を `chart_info` に記録します。スコア送信由来のメタデータとは独立しています。
 
 - 譜面は、score submitの中で登録・更新します。既存の譜面の正規のmetadataは、local backfillでは上書きしません。
 - `GET /api/v1/charts/{sha256}`は、譜面の情報と、全体・ログイン中の本人それぞれの`play_count` / `clear_count`（`stats.global` / `stats.self`）を返します。
@@ -1185,6 +1195,7 @@ payloadと署名は次のとおりです。
 - 単曲・コースのランキングと自己スコア履歴、プレイヤー詳細、ライバル比較では、行の「…」に、送信時のバージョンを`bmz-player 0.5.4`の形式で表示します。単曲ではリプレイダウンロードボタンの下に表示します。ローカル履歴の一括送信では、一括送信に使用したバージョンが表示されます。
 - IR Webの日時は閲覧者のタイムゾーンで表示します。ブラウザのタイムゾーンを`ir-time-zone` Cookieに保存し、SSRもその値で描画します。Cookieがない初回のSSRとhydrationは日本標準時で描画し、表示後にブラウザのタイムゾーンへ切り替えます。譜面・コースのランキング、プレイヤー詳細、自己スコア履歴の日時列では、日付を1行目、時刻を2行目に表示します。画面幅1280px未満では譜面ランキングとプレイヤー詳細の入力・日時列、コースランキングと自己スコア履歴の日時列をたたみます。入力デバイスと日時は行の「…」で表示できます。
 - LNのフィルターと列はLNを含む場合に表示します。定義LNが複数種類ある場合は`AutoLn`、定義LNと未定義LNが共存する場合は`AutoLn`・`AutoCn`・`AutoHcn`を選べます。コースでは構成譜面のLN情報を集約します。IR未登録の構成譜面がある場合は、公開対象のコーススコアに記録されたLN区分も使います。コースのランキングと自己履歴はゲージをまとめて表示します。
+- 単曲スコアの区分を指定して削除するときは、選択したルールとDOUBLE区分に合う自己履歴の件数を表示します。LNフィルターがない譜面で複数のLN区分に履歴がある場合は、削除画面で件数を確認して対象のLN区分を選びます。
 - `OPTION`の配置は10K・14K・48Kと、D-BATTLE・BATTLE ASを適用した5K・7K・24Kで両サイドを表示します。コースでも譜面ごとに判定し、9KなどのBATTLE非対応のSP譜面は1P側だけを表示します。BATTLE区分でキーモードが未登録の曲は両サイドを表示します。配置は譜面順に並べ、同じ表記をまとめます。配置の保存に対応する前のコーススコアでは`-`を表示します。
 
 ### BMS-IR
@@ -1332,6 +1343,8 @@ Worker設定が必要な`cf:types`はbuild後に実行します。
   schema変更時の生成は`bun run db:generate`、ローカル適用は`bun run db:migrate`です。
 - Cloudflare向け設定はbuildが生成する`.output/server/wrangler.json`を使います。
   D1 bindingは`DB`、R2 bindingは`BLOB`です。配布先の定義は[wrangler.jsonc](../wrangler.jsonc)を確認します。
+- `bmz-player` は Observability の取り込み量を抑えるため、Traces の記録率を 5% に設定します。
+  Workers Logs と呼び出しログは全件記録する設定です。個別のリクエストに対応する Trace が残らない場合があります。
 - replay blobは`hub:blob`経由で保存し、ローカルは`.data/blob`を使います。
   配布先のbinding・環境変数は設定と[.env.example](../.env.example)を確認します。
 - `.env`、認証token、production dataはコミットしません。

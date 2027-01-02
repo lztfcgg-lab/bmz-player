@@ -5,6 +5,9 @@ import { eq } from 'drizzle-orm'
 import { readdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createApp, defineEventHandler, toNodeListener } from 'h3'
+import { ref } from 'vue'
+import { useChartDeleteBucket } from '../../../app/composables/useChartDeleteBucket'
+import { lnFilterItems } from '../../../app/utils/rankingDisplay'
 import requestBodyMiddleware from '../../middleware/00.request-body'
 import * as schema from '../../db/schema'
 import type { IrScoreSubmission } from '../../../shared/types/ir'
@@ -650,6 +653,73 @@ function sizedJson(size: number, options = false): Record<string, string> {
   expect(Buffer.byteLength(JSON.stringify(value))).toBe(size)
   return value
 }
+
+test('chart videos embed only supported YouTube links using the video ID', async () => {
+  const { youtubeEmbedUrl } = await import('../../../shared/chartInfo')
+  const id = 'Abc-123_xyz'
+  for (const link of [
+    'https://www.youtube.com/watch?v=' + id + '&list=test',
+    'https://youtu.be/' + id + '?si=test',
+    'https://m.youtube.com/shorts/' + id,
+    'https://youtube.com/live/' + id,
+    'https://youtube.com/embed/' + id,
+  ]) {
+    expect(youtubeEmbedUrl(link)).toBe('https://www.youtube-nocookie.com/embed/' + id)
+  }
+  for (const link of [
+    'https://youtube.com.example.org/watch?v=' + id,
+    'https://youtu.be/' + id + '/other',
+    'https://youtube.com/watch?v=bad',
+    'https://[invalid',
+    'https://example.org/' + id,
+  ]) {
+    expect(youtubeEmbedUrl(link)).toBeNull()
+  }
+})
+
+test('chart info accepts multiple links independently of scores and rejects stale edits', async () => {
+  const { default: handler } = await import('../../api/v1/charts/[sha256]/info.put')
+  const { latestChartInfo } = await import('../chartInfo')
+  const payload = submission()
+  const sha256 = payload.chart.sha256
+  await submitScore(user, validateScoreSubmission(payload), [], 10)
+  const app = createApp().use(
+    defineEventHandler((event) => {
+      event.context.params = { sha256 }
+      return handler(event)
+    }),
+  )
+  const server = createServer(toNodeListener(app))
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as { port: number }
+  const put = (data: unknown) =>
+    fetch(`http://127.0.0.1:${port}/`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+      headers: { 'content-type': 'application/json' },
+    })
+  try {
+    const links = ['https://example.org/a', 'http://example.org/b']
+    const data = { revision: 0, description: '説明', body: links, diff: links, video: links }
+    expect((await put({ ...data, video: ['javascript:alert(1)'] })).status).toBe(400)
+    expect((await put({ ...data, body: ['https://[invalid'] })).status).toBe(400)
+    expect((await put(data)).status).toBe(200)
+    expect((await put(data)).status).toBe(409)
+    expect(await latestChartInfo(sha256)).toEqual({ ...data, revision: 1 })
+    const empty = { revision: 1, description: '', body: [], diff: [], video: [] }
+    expect((await put(empty)).status).toBe(200)
+    expect(await latestChartInfo(sha256)).toEqual({ ...empty, revision: 2 })
+    const bundled = { ...data, revision: 2, diff: ['同梱'] }
+    expect((await put({ ...bundled, diff: ['同梱', ...links] })).status).toBe(400)
+    expect((await put({ ...bundled, body: ['同梱'] })).status).toBe(400)
+    expect((await put(bundled)).status).toBe(200)
+    expect(await latestChartInfo(sha256)).toEqual({ ...bundled, revision: 3 })
+    expect((await put({ ...data, revision: 3 })).status).toBe(200)
+    expect(await latestChartInfo(sha256)).toEqual({ ...data, revision: 4 })
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
 
 test('real score and course routes accept exact input limits and return 400 for one more', async () => {
   const app = createApp()
@@ -1393,6 +1463,42 @@ describe('BATTLE AS auto scratch scoring', () => {
 })
 
 describe('self score deletion and tombstones', () => {
+  test('the deletion dialog finds BATTLE-only scores on a chart without LN', async () => {
+    for (const i of [1, 2]) {
+      const play = submission()
+      play.idempotency_key = `battle-only-${i}`
+      play.play_options.double_option = 'battle'
+      play.play_options.applied_double_option = 'battle'
+      play.result.played_at += i
+      expect((await submitScore(user, validateScoreSubmission(play), [], 10)).accepted).toBe(true)
+    }
+    const { chart } = submission()
+    const filters = ref({ rule_mode: 'Beatoraja' as const })
+    const { ranking } = await getRanking(user, chart.sha256, parseRankingQuery(filters.value))
+    expect(ranking.self?.entry ?? null).toBeNull()
+    const summary = await getSelfChartScoreDeleteSummary(user, chart.sha256)
+    const dialog = useChartDeleteBucket(
+      ref(summary),
+      filters,
+      () => lnFilterItems(chart).length > 0,
+    )
+    expect(dialog.available.value).toBe(true)
+    expect(dialog.count.value).toBe(0)
+    dialog.doubleOption.value = 'battle'
+    expect(dialog.count.value).toBe(2)
+    const target = dialog.target.value
+    expect(target).toEqual({
+      rule_mode: 'Beatoraja',
+      ln_policy: 'ForceLn',
+      double_option: 'battle',
+      scoring: 'bms_ex_score_v1',
+    })
+    if (!target) throw new Error('missing BATTLE deletion target')
+    const deleted = await deleteSelfChartScores(user, summary, { scope: 'bucket', ...target })
+    expect(deleted.deleted_count).toBe(2)
+    expect((await getSelfChartScoreDeleteSummary(user, chart.sha256)).total_count).toBe(0)
+  })
+
   test('deleteSelfScoreById rebuilds independent bests, queues replay blob deletion, and blocks retries', async () => {
     const first = submission()
     first.idempotency_key = 'self-del-1'

@@ -10,8 +10,10 @@ import type {
   SelfChartScoreDeleteSummary,
 } from '~~/bmz-ir-web/shared/types/ir'
 import { readDifficultyFilter } from '~~/bmz-ir-web/shared/utils/difficulty_filter'
+import type { ChartInfo } from '~~/bmz-ir-web/shared/chartInfo'
 
 interface ChartDetail {
+  info: ChartInfo | null
   chart: IrChartLnProfile & {
     sha256: string
     md5: string | null
@@ -103,6 +105,22 @@ const {
   immediate: canLoadChart.value,
   watch: [sha256],
 })
+function updateChartInfo(info: ChartInfo | null) {
+  if (detail.value) detail.value = { ...detail.value, info }
+}
+
+const chartSummary = computed(() => {
+  if (!detail.value) return []
+  const { chart, stats } = detail.value
+  return [
+    { label: t('chart.mode'), value: chart.mode },
+    { label: t('chart.level'), value: chart.level == null ? '—' : '☆' + chart.level },
+    { label: t('listSort.notes'), value: chart.notes },
+    { label: t('chart.plays'), value: stats.global.play_count },
+    { label: t('chart.clears'), value: stats.global.clear_count },
+  ]
+})
+
 const chartHashes = computed(() => {
   if (!detail.value) return []
   const { md5, sha256 } = detail.value.chart
@@ -182,7 +200,6 @@ const {
 const toast = useToast()
 const chartDeleteModalOpen = ref(false)
 const chartDeleteScope = ref<'bucket' | 'all_buckets'>('bucket')
-const chartDeleteDoubleOption = ref<IrDoubleOption>('off')
 const chartDeleteDoubleOptions: Array<{ label: string; value: IrDoubleOption }> = [
   { label: 'OFF', value: 'off' },
   { label: 'BATTLE', value: 'battle' },
@@ -214,47 +231,24 @@ const singleDeleteModalOpen = computed({
 const singleDeletePending = ref(false)
 const singleDeleteError = ref('')
 
-const explicitBucketTarget = computed(() => {
-  const resolvedRule = ruleQuery.value.rule_mode
-  const resolvedLn = lnPolicies.value.length
-    ? ruleQuery.value.ln_policy
-    : (selfBestEntry.value?.score.ln_policy ?? 'AutoLn')
-  if (!resolvedRule || !resolvedLn) return null
-  return {
-    ln_policy: resolvedLn,
-    double_option: chartDeleteDoubleOption.value,
-    rule_mode: resolvedRule,
-    scoring: 'bms_ex_score_v1' as const,
-  }
-})
+const {
+  doubleOption: chartDeleteDoubleOption,
+  selectedLn: chartDeleteLn,
+  available: canSelectBucket,
+  candidates: chartDeleteBuckets,
+  target: explicitBucketTarget,
+  count: explicitBucketDeleteCount,
+} = useChartDeleteBucket(chartDeleteSummary, ruleQuery, () => lnPolicies.value.length > 0)
 
 const explicitBucketLabel = computed(() => {
-  const target = explicitBucketTarget.value
-  if (!target) return ''
+  const rule = ruleQuery.value.rule_mode
+  if (!rule) return ''
+  const ln = ruleQuery.value.ln_policy ?? explicitBucketTarget.value?.ln_policy
   const doubleLabel =
-    chartDeleteDoubleOptions.find((opt) => opt.value === target.double_option)?.label ??
-    target.double_option
-  const parts = [
-    ...(lnPolicies.value.length ? [lnPolicyLabel(target.ln_policy)] : []),
-    ruleModeLabel(target.rule_mode),
-    doubleLabel,
-  ]
+    chartDeleteDoubleOptions.find((opt) => opt.value === chartDeleteDoubleOption.value)?.label ??
+    chartDeleteDoubleOption.value
+  const parts = [...(ln ? [lnPolicyLabel(ln)] : []), ruleModeLabel(rule), doubleLabel]
   return parts.join(' / ')
-})
-
-const explicitBucketDeleteCount = computed<number | null>(() => {
-  const summary = chartDeleteSummary.value
-  const target = explicitBucketTarget.value
-  if (!summary || !target) return null
-  return (
-    summary.buckets.find(
-      (bucket) =>
-        bucket.ln_policy === target.ln_policy &&
-        bucket.double_option === target.double_option &&
-        bucket.rule_mode === target.rule_mode &&
-        bucket.scoring === target.scoring,
-    )?.count ?? 0
-  )
 })
 
 const allBucketsDeleteCount = computed<number | null>(() => {
@@ -303,7 +297,7 @@ function openChartDeleteModal() {
   chartDeleteError.value = ''
   confirmAllBucketsDelete.value = false
   chartDeleteDoubleOption.value = 'off'
-  chartDeleteScope.value = explicitBucketTarget.value ? 'bucket' : 'all_buckets'
+  chartDeleteScope.value = canSelectBucket.value ? 'bucket' : 'all_buckets'
   chartDeleteModalOpen.value = true
   void loadChartDeleteSummary()
 }
@@ -325,9 +319,9 @@ async function executeChartScoreDelete() {
   chartDeleteError.value = ''
   try {
     const body =
-      chartDeleteScope.value === 'bucket' && explicitBucketTarget.value
-        ? { scope: 'bucket', ...explicitBucketTarget.value }
-        : { scope: 'all_buckets' }
+      chartDeleteScope.value === 'all_buckets'
+        ? { scope: 'all_buckets' }
+        : { scope: 'bucket', ...explicitBucketTarget.value }
     const result = await $fetch<{ deleted_count: number }>(
       `/api/v1/charts/${summary.chart_sha256}/self-scores`,
       {
@@ -432,7 +426,7 @@ useSeoMeta({ title: () => detail.value?.chart.title ?? t('chart.title') })
             <NuxtLink :to="listLocation" class="hover:underline">{{ t('charts.title') }}</NuxtLink>
           </p>
           <p>{{ detail.chart.genre }}</p>
-          <h1 class="text-3xl font-semibold">
+          <h1 class="text-xl font-semibold [overflow-wrap:anywhere] sm:text-3xl">
             {{ detail.chart.title }}
             <span v-if="detail.chart.subtitle" class="text-xl text-neutral-400">
               {{ detail.chart.subtitle }}
@@ -444,60 +438,81 @@ useSeoMeta({ title: () => detail.value?.chart.title ?? t('chart.title') })
               {{ ` / ${detail.chart.subartists.join(' / ')}` }}
             </span>
           </p>
-          <p class="mt-1 text-sm text-neutral-400">
-            {{ detail.chart.mode }}
-            <span v-if="detail.chart.level != null"> ☆{{ detail.chart.level }}</span>
-            ・ {{ t('charts.notes', { count: detail.chart.notes }) }} ・
-            {{
-              t('chart.playClearCount', {
-                plays: detail.stats.global.play_count,
-                clears: detail.stats.global.clear_count,
-              })
-            }}
-          </p>
-          <DifficultyTableBadges :labels="detail.chart.difficulty_labels" class="mt-2" />
-          <div class="mt-3 flex flex-wrap items-center gap-2">
-            <UButton
-              v-for="hash in chartHashes"
-              :key="hash.label"
-              type="button"
-              :title="t('chart.copy')"
-              :trailing-icon="copiedHash?.hash === hash.value ? 'i-lucide-check' : 'i-lucide-copy'"
-              :ui="{
-                trailingIcon: copiedHash?.hash === hash.value ? 'text-success' : 'text-muted',
-              }"
-              color="neutral"
-              variant="subtle"
-              size="sm"
-              class="max-w-full min-w-0 cursor-pointer rounded-full text-start"
-              @click="copyHash(hash.value)"
-            >
-              <span class="shrink-0 font-semibold">{{ hash.label }}</span>
-              <span class="min-w-0 font-mono text-xs break-all text-toned">{{ hash.value }}</span>
-            </UButton>
-            <span class="sr-only" role="status">{{ copiedHash ? t('chart.copied') : '' }}</span>
-          </div>
-          <nav
-            aria-labelledby="chart-external-services"
-            class="mt-4 flex flex-wrap items-center gap-2"
+          <ChartInfoPanel
+            :key="detail.chart.sha256"
+            :model-value="detail.info"
+            :sha="detail.chart.sha256"
+            @update:model-value="updateChartInfo"
           >
-            <span id="chart-external-services" class="text-sm font-medium text-muted">
-              {{ t('chart.externalServices') }}
-            </span>
-            <UButton
-              v-for="link in externalLinks"
-              :key="link.label"
-              :to="link.to"
-              :label="link.label"
-              target="_blank"
-              rel="noopener noreferrer"
-              trailing-icon="i-lucide-external-link"
-              :ui="{ trailingIcon: 'text-muted' }"
-              color="neutral"
-              variant="subtle"
-              size="sm"
-            />
-          </nav>
+            <template #summary>
+              <dl
+                class="grid grid-cols-5 divide-x divide-default border-b border-default text-center"
+              >
+                <div
+                  v-for="item in chartSummary"
+                  :key="item.label"
+                  class="min-w-0 px-1 py-2 [overflow-wrap:anywhere]"
+                >
+                  <dt class="text-xs text-muted">{{ item.label }}</dt>
+                  <dd class="font-semibold tabular-nums">{{ item.value }}</dd>
+                </div>
+              </dl>
+            </template>
+            <template #difficulty>
+              <tr v-if="detail.chart.difficulty_labels.length">
+                <th scope="row">{{ t('analysis.table') }}</th>
+                <td><DifficultyTableBadges :labels="detail.chart.difficulty_labels" /></td>
+              </tr>
+            </template>
+            <template #references>
+              <tr>
+                <th id="chart-external-services" scope="row">{{ t('chart.externalServices') }}</th>
+                <td>
+                  <nav aria-labelledby="chart-external-services" class="flex flex-wrap gap-1.5">
+                    <UButton
+                      v-for="link in externalLinks"
+                      :key="link.label"
+                      :to="link.to"
+                      :label="link.label"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      trailing-icon="i-lucide-external-link"
+                      :ui="{ trailingIcon: 'text-muted' }"
+                      color="neutral"
+                      variant="subtle"
+                      size="sm"
+                    />
+                  </nav>
+                </td>
+              </tr>
+              <tr v-for="hash in chartHashes" :key="hash.label">
+                <th scope="row">{{ hash.label }}</th>
+                <td>
+                  <UButton
+                    type="button"
+                    :aria-label="hash.label + ' ' + t('chart.copy')"
+                    :title="t('chart.copy')"
+                    :trailing-icon="
+                      copiedHash?.hash === hash.value ? 'i-lucide-check' : 'i-lucide-copy'
+                    "
+                    :ui="{
+                      trailingIcon: copiedHash?.hash === hash.value ? 'text-success' : 'text-muted',
+                    }"
+                    color="neutral"
+                    variant="subtle"
+                    size="sm"
+                    class="max-w-full min-w-0 cursor-pointer text-start"
+                    @click="copyHash(hash.value)"
+                  >
+                    <span class="min-w-0 font-mono text-xs break-all text-toned">{{
+                      hash.value
+                    }}</span>
+                  </UButton>
+                </td>
+              </tr>
+            </template>
+          </ChartInfoPanel>
+          <span class="sr-only" role="status">{{ copiedHash ? t('chart.copied') : '' }}</span>
         </div>
 
         <div class="mb-4 flex flex-wrap items-center gap-3">
@@ -729,7 +744,7 @@ useSeoMeta({ title: () => detail.value?.chart.title ?? t('chart.title') })
               <p class="font-medium">{{ detail.chart.title }}</p>
 
               <div class="space-y-3 rounded-lg border border-default p-3">
-                <div v-if="explicitBucketTarget" class="space-y-2">
+                <div v-if="canSelectBucket" class="space-y-2">
                   <label class="flex cursor-pointer items-start gap-2">
                     <input v-model="chartDeleteScope" type="radio" value="bucket" class="mt-1" />
                     <span>
@@ -742,7 +757,7 @@ useSeoMeta({ title: () => detail.value?.chart.title ?? t('chart.title') })
                       </span>
                     </span>
                   </label>
-                  <div v-if="chartDeleteScope === 'bucket'" class="pl-6">
+                  <div v-if="chartDeleteScope === 'bucket'" class="space-y-2 pl-6">
                     <UFormField
                       :label="t('scoreDelete.doubleOptionLabel')"
                       orientation="horizontal"
@@ -754,6 +769,17 @@ useSeoMeta({ title: () => detail.value?.chart.title ?? t('chart.title') })
                         class="w-36"
                       />
                     </UFormField>
+                    <fieldset v-if="chartDeleteBuckets.length > 1" class="space-y-1">
+                      <legend>LN</legend>
+                      <label
+                        v-for="bucket in chartDeleteBuckets"
+                        :key="bucket.ln_policy"
+                        class="flex cursor-pointer items-center gap-2"
+                      >
+                        <input v-model="chartDeleteLn" type="radio" :value="bucket.ln_policy" />
+                        {{ lnPolicyLabel(bucket.ln_policy) }} ({{ bucket.count }})
+                      </label>
+                    </fieldset>
                   </div>
                 </div>
                 <p v-else class="text-xs text-muted">

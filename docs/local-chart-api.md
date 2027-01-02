@@ -512,6 +512,7 @@ for test in a_folder_edit_reaches_the_window_without_a_redraw \
     key_config::opening_key_config_cannot_start_the_previous_browse_chart \
     revoked::a_revoked_picker_is_busy_for_chart_queries_and_start_control_until_replaced \
     revoked::disconnect_blocks_battle_and_autoplay_before_the_next_poll \
+    revoked::removing_a_picker_blocks_native_and_lr2_mixer_buttons_until_refresh \
     revoked::removing_a_picker_blocks_scroll_and_chart_tools_while_the_old_rows_are_visible \
     revoked::removing_a_folder_during_search_blocks_autoplay_before_refresh \
     revoked::removing_a_picker_closes_the_pinned_battle_before_enter \
