@@ -463,6 +463,10 @@ impl WinitApp {
     }
 
     pub(super) fn apply_select_scroll_slider(&mut self, value: f32) {
+        if self.select_source_removed() {
+            self.select.slider_drag = SkinSliderDrag::Idle;
+            return;
+        }
         if self.select.ir_battle.active {
             if self.select.ir_battle.loading {
                 return;

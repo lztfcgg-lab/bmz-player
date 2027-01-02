@@ -241,11 +241,13 @@ impl WinitApp {
     ) {
         let started_at = Instant::now();
         self.arena_on_list_loaded(&action, result.is_ok());
+        let refresh =
+            matches!(action, SelectListAction::Refresh | SelectListAction::RefreshExternalFolders);
         let mut loaded = match result {
             Ok(loaded) => loaded,
             Err(error) => {
                 tracing::error!(%error, ?action, "failed to load select list");
-                if matches!(action, SelectListAction::Refresh)
+                if refresh
                     && let Some(session) = &mut self.integrations.external_folders
                     && session.refresh_failed(Instant::now())
                 {
@@ -297,15 +299,14 @@ impl WinitApp {
             loaded.folder_revision = 0;
         }
         let folder_changed = self.select.folder_stack != prepared.folder_stack;
-        if !folder_changed
-            && matches!(action, SelectListAction::Refresh | SelectListAction::RefreshDownloads)
-        {
+        let keep_cursor = refresh || matches!(action, SelectListAction::RefreshDownloads);
+        if !folder_changed && keep_cursor {
             // The cursor can move while the query runs. Preserve that newer selection.
             prepared.selected_index = self.select.selected_index;
             prepared.selected_key =
                 self.select.select_items.get(self.select.selected_index).map(select_item_key);
         }
-        if !matches!(action, SelectListAction::Refresh | SelectListAction::RefreshDownloads) {
+        if !keep_cursor {
             self.select.selection_generation = self.select.selection_generation.wrapping_add(1);
         }
         if matches!(&action, SelectListAction::Enter(path) if parse_search_query(path).is_some())

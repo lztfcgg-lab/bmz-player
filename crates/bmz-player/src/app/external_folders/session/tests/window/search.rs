@@ -41,6 +41,29 @@ fn removing_a_menu_during_search_keeps_the_query_on_the_root() {
 
 #[test]
 #[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn opening_search_after_removal_cannot_autoplay_the_replacement_folder() {
+    with_select_app(|mut app, _, _| {
+        let mut client = start(&mut app);
+        browse(&mut app);
+        assert_eq!(edit(&mut app, &mut client, Edit::Remove("tool".into())), 2);
+        assert_eq!(client.event().event, "folder.closed");
+        assert!(app.select.list_loader.loading());
+        // Start typing after the edit wake-up, before the next frame installs the root.
+        type_query(&mut app);
+        assert!(app.select.search.source_removed());
+        finish_select_list_load(&mut app);
+        assert!(app.select.folder_stack.is_empty());
+        app.apply_select_action(SelectAction::AutoplayFolder, None);
+        assert!(app.select.autoplay_folder.is_none());
+        assert!(!app.play_launch_busy());
+        assert_eq!(app.select.search.trimmed_query(), "Original");
+        app.execute_song_search();
+        expect_hit(&mut app);
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
 fn submitting_during_removal_searches_from_the_surviving_parent() {
     with_select_app(|mut app, _, _| {
         let mut client = start(&mut app);

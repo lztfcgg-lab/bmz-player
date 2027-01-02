@@ -147,6 +147,12 @@ impl SelectListLoader {
     }
 
     pub(super) fn request(&mut self, request: SelectListRequest) {
+        // A catalog edit must never replace a library or download refresh.
+        if matches!(request.action, SelectListAction::RefreshExternalFolders)
+            && (self.requested_action.is_some() || self.deferred.is_some())
+        {
+            return;
+        }
         // A refresh can wait for the navigation to finish without extending the input lock.
         if let Some(previous) = &self.requested_action {
             match (previous.is_navigation(), request.action.is_navigation()) {
@@ -233,6 +239,9 @@ impl SelectListLoader {
     /// old list is meaningless after leaving Select.
     pub(super) fn defer(&mut self, action: SelectListAction) {
         let action = match action {
+            // Replaying a root refresh after ShowChart would apply the parent
+            // filters to the target song. The session retries if still stale.
+            SelectListAction::RefreshExternalFolders => return,
             action if action.is_navigation() => SelectListAction::Refresh,
             action => action,
         };
@@ -629,6 +638,30 @@ mod tests {
         assert!(loader.cancel_folder_entry());
         assert!(!loader.navigation_pending());
         assert!(matches!(loader.take_deferred(), Some(SelectListAction::RefreshDownloads)));
+    }
+
+    #[test]
+    fn folder_edits_leave_library_refreshes_pending_after_cancel() {
+        use SelectListAction::{Enter, Refresh, RefreshDownloads, RefreshExternalFolders};
+
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let boot = data.boot();
+        for refresh in [Refresh, RefreshDownloads] {
+            let mut loader = SelectListLoader::default();
+            let (_tx, rx) = mpsc::channel();
+            loader.active = Some(SelectListWorker::Query(0, rx));
+            loader.request(request(&boot, refresh.clone()));
+            loader.request(request(&boot, RefreshExternalFolders));
+            loader.request(request(&boot, Enter("song".into())));
+            loader.request(request(&boot, RefreshExternalFolders));
+            assert!(loader.cancel_folder_entry());
+            loader.request(request(&boot, RefreshExternalFolders));
+            assert!(!loader.loading());
+            assert!(matches!(
+                (refresh, loader.take_deferred()),
+                (Refresh, Some(Refresh)) | (RefreshDownloads, Some(RefreshDownloads))
+            ));
+        }
     }
 
     #[test]

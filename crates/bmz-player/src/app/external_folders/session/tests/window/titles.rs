@@ -25,6 +25,33 @@ fn screenshot_folder_tracks_the_displayed_menu_and_browse_titles() {
     });
 }
 
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn removal_during_search_closes_the_last_rendered_browse_revision() {
+    with_select_app(|mut app, _, _| {
+        let mut client = start(&mut app);
+        browse(&mut app);
+        app.set_search_mode(true);
+        app.paste_select_search("Original");
+        let mut update = definition();
+        update.title = "Training".into();
+        update.items[0].title = Some("Choose".into());
+        assert_eq!(edit(&mut app, &mut client, Edit::Update(update)), 2);
+        assert!(app.select_snapshot().directory.starts_with("Training > Choose > "));
+        app.render_current_scene(None);
+        assert!(client.outgoing.is_empty());
+
+        // A further edit was accepted but never reached the screen.
+        assert_eq!(edit(&mut app, &mut client, Edit::Update(definition())), 3);
+        assert_eq!(edit(&mut app, &mut client, Edit::Remove("tool".into())), 4);
+        let closed = client.event();
+        assert_eq!(closed.event, "folder.closed");
+        assert_eq!((closed.focus.item.as_str(), closed.focus.revision), ("pick", 2));
+        finish_select_list_load(&mut app);
+        assert!(client.outgoing.is_empty());
+    });
+}
+
 fn update_parent_and_return(app: &mut WinitApp, client: &mut Client) {
     let before = app.select_snapshot().directory;
     let child = before.strip_prefix("練習 > ").unwrap();
@@ -35,6 +62,7 @@ fn update_parent_and_return(app: &mut WinitApp, client: &mut Client) {
     assert_eq!(edit(app, client, Edit::Update(update)), 2);
     assert!(!app.select.list_loader.loading());
     assert_eq!(app.select_snapshot().directory, format!("Training > {child}"));
+    app.render_current_scene(None);
     assert!(client.outgoing.is_empty());
 
     app.exit_folder();
@@ -109,6 +137,12 @@ fn key_config_inside_browse_tracks_both_ancestor_titles() {
         assert_eq!(edit(&mut app, &mut client, Edit::Update(update)), 2);
         assert!(!app.select.list_loader.loading());
         assert_eq!(app.select_snapshot().directory, format!("Training > Choose > {child}"));
+        app.render_current_scene(None);
+        assert!(client.outgoing.is_empty());
+        assert_eq!(edit(&mut app, &mut client, Edit::Remove("tool".into())), 3);
+        let closed = client.event();
+        assert_eq!((closed.event, closed.focus.revision), ("folder.closed", 2));
+        finish_select_list_load(&mut app);
         assert!(client.outgoing.is_empty());
     });
 }

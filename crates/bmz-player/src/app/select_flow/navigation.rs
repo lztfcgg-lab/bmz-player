@@ -91,6 +91,10 @@ impl WinitApp {
         rows: i32,
         duration: Duration,
     ) {
+        // Wheel, analog and held inputs can bypass apply_select_action.
+        if self.select_source_removed() {
+            return;
+        }
         if self.select.ir_battle.active {
             self.move_select_ir_battle(select_move, rows, duration);
             return;
@@ -224,7 +228,7 @@ impl WinitApp {
         &self,
     ) -> Option<&crate::screens::select_model::SelectChartRow> {
         match self.select.select_items.get(self.select.selected_index) {
-            Some(SelectItem::Chart(row)) => Some(row),
+            Some(SelectItem::Chart(row)) if !self.select_source_removed() => Some(row),
             _ => None,
         }
     }
@@ -1120,6 +1124,11 @@ impl WinitApp {
         }
         self.select.search.set_active(enabled);
         if enabled {
+            // The edit wake-up may already have revoked the picker, with
+            // its replacement due to be installed on the very next poll.
+            if self.select_source_removed() {
+                self.select.search.remove_source();
+            }
             self.clear_select_hold();
         }
         self.reconcile_select_ir_battle_hold();

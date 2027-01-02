@@ -10,6 +10,22 @@ fn folder_channel() -> (folders::Session, folders::Client, mpsc::UnboundedReceiv
     (session, client, calls)
 }
 
+#[test]
+fn folder_commands_require_each_item_to_be_an_object_with_unique_fields() {
+    for cmd in ["folder.register", "folder.update"] {
+        for invalid in [
+            r#"["action","a","OK"]"#,
+            r#"{"type":"label","item":"b","title":"Label"},["action","a","OK"]"#,
+            r#"{"type":"action","item":"a","title":"OK","item":"b"}"#,
+        ] {
+            let line = format!(
+                r#"{{"cmd":"{cmd}","id":1,"folder":"tool","title":"Menu","items":[{invalid}]}}"#
+            );
+            assert!(serde_json::from_str::<Command>(&line).is_err(), "{line}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn folders_are_separately_advertised_and_strictly_parsed() {
     let (stream, mut peer) = connection().await;
@@ -40,6 +56,7 @@ async fn folders_are_separately_advertised_and_strictly_parsed() {
     let mut register = json!({"cmd":"folder.register","folder":"tool","id":8,"title":"Menu",
         "items":[{"type":"action","item":"a","title":"OK"}]});
     for invalid in [
+        json!(["action", "a", "OK"]),
         json!({"type":"action","item":"a","title":"OK","path":"local"}),
         json!({"type":"action","item":"a","title":"OK","sha256":null}),
         json!({"type":"chart","item":"a","title":null,"sha256":"ab".repeat(32)}),

@@ -296,7 +296,7 @@ impl WinitApp {
             Some(SelectItem::Chart(row))
                 if scene_kind == AppSceneKind::Select && row.chart.is_some() =>
             {
-                Some(VideoExportTarget::Select(row))
+                (!self.select_source_removed()).then_some(VideoExportTarget::Select(row))
             }
             _ if !course_stage_result && !course_result_active => {
                 let ready =

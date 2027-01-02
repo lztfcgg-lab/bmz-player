@@ -126,11 +126,6 @@ impl WinitApp {
     }
 
     pub(super) fn select_ir_battle_source(&self) -> Option<(i64, [u8; 32], SourceKeyMode)> {
-        // Both keyboard confirmation and a late opponent result must lose
-        // their source before the replacement list arrives.
-        if self.select_source_removed() {
-            return None;
-        }
         let row = self.selected_chart_row()?;
         let chart = row.chart.as_ref()?;
         Some((

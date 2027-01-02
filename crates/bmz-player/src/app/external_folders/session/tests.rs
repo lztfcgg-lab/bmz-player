@@ -28,6 +28,25 @@ impl Client {
 }
 
 #[test]
+fn native_song_roots_with_tool_like_names_use_the_normal_browser() {
+    let (session, _client, stack, items) = opened();
+    let config = AppConfig::default();
+    let paths = ["bmz-tool:music", "bmz-tool:tool:1", "bmz-tool-item:pick"].map(String::from);
+    let mut roots = root_folder_items(&paths);
+    session.catalog.prepend_roots(&mut roots);
+    assert!(is_external_path(&stack[0]));
+    assert_ne!(select_item_key(&roots[0]), select_item_key(&roots[2]));
+    assert_ne!(select_item_key(&items[0]), select_item_key(&roots[3]));
+    for path in paths {
+        assert!(!is_external_path(&path));
+        let stack = [path];
+        assert!(!in_tool_folder(&stack));
+        assert!(menu(None, &stack, &config).is_none());
+        assert!(menu(Some(&session.catalog), &stack, &config).is_none());
+    }
+}
+
+#[test]
 fn selector_preserves_the_menu_order_and_exits_an_obsolete_browse_branch() {
     use crate::app::{SelectModeFilter, prepare_select_list};
     use crate::config::app_config::PathEntry;

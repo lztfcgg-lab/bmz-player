@@ -983,6 +983,9 @@ impl WinitApp {
             self.view_state(),
             self.viewer_mode || self.viewer_waiting,
             self.select_navigation_pending()
+                // A forced return runs as a refresh. The old picker is no
+                // longer a usable selection for queries, drops or starts.
+                || self.select_source_removed()
                 || self.jobs.profile_change.is_some()
                 || self.deferred_boot.is_some()
                 || self.select.ir_battle.active

@@ -11,6 +11,74 @@ fn browse_chart(app: &mut WinitApp) -> Client {
 
 #[test]
 #[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn a_revoked_picker_is_busy_for_chart_queries_and_start_control_until_replaced() {
+    use crate::app::start_control::{Action, Outcome};
+
+    with_select_app(|mut app, _, _| {
+        let mut client = browse_chart(&mut app);
+        let (events, _rx) = crate::app::playback::channel();
+        app.integrations.playback = Some(events);
+        let hash = app.selected_chart_row().unwrap().score_sha256().unwrap();
+        assert!(app.chart_query_snapshot(Query::Selected).is_ok());
+        let request =
+            |app: &mut WinitApp, action: Action| action.dispatch_for_test(app).try_recv().unwrap();
+        assert_eq!(request(&mut app, Action::CanStart), Outcome::Available(true));
+
+        assert_eq!(edit(&mut app, &mut client, Edit::Remove("tool".into())), 2);
+        assert_eq!(client.event().event, "folder.closed");
+        assert!(app.select.list_loader.loading());
+        assert!(matches!(app.chart_query_snapshot(Query::Selected), Err(QueryError::Busy)));
+        assert!(app.chart_query_snapshot(Query::Lookup(hash)).is_ok());
+        assert_eq!(request(&mut app, Action::CanStart), Outcome::Available(false));
+        assert_eq!(request(&mut app, Action::Select(hash)), Outcome::Busy);
+        assert_eq!(request(&mut app, Action::Play(AttemptId(1), hash)), Outcome::Busy);
+        assert!(!app.play_launch_busy());
+        finish_select_list_load(&mut app);
+        assert!(app.select.folder_stack.is_empty());
+        assert!(matches!(app.chart_query_snapshot(Query::Selected), Err(QueryError::Missing)));
+        assert_eq!(request(&mut app, Action::CanStart), Outcome::Available(true));
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn removing_a_picker_blocks_scroll_and_chart_tools_while_the_old_rows_are_visible() {
+    use winit::event::MouseScrollDelta;
+
+    with_select_app(|mut app, _, _| {
+        let mut client = browse_chart(&mut app);
+        app.select.select_items.push(SelectItem::Chart(select_chart_row(99)));
+        let first = app.select.selected_index;
+        let wheel = MouseScrollDelta::LineDelta(0.0, -1.0);
+        app.route_mouse_wheel(wheel);
+        assert_ne!(app.select.selected_index, first);
+        app.apply_select_scroll_slider(0.0);
+        assert_eq!(app.select.selected_index, first);
+        app.open_delete_score_dialog_for_selected();
+        assert!(app.select.delete_score_dialog.take().is_some());
+        app.select.slider_drag = SkinSliderDrag::Select(None);
+
+        assert_eq!(edit(&mut app, &mut client, Edit::Remove("tool".into())), 2);
+        assert!(app.select.list_loader.loading());
+        assert_eq!(app.select.slider_drag, SkinSliderDrag::Idle);
+        app.route_mouse_wheel(wheel);
+        assert_eq!(app.select.selected_index, first);
+        app.apply_select_scroll_slider(1.0);
+        assert_eq!(app.select.selected_index, first);
+        app.select.select_analog_scroll_buffer =
+            app.boot.profile_config.input.analog_ticks_per_scroll.max(1) as i32;
+        app.advance_select_analog_scroll();
+        assert_eq!(app.select.selected_index, first);
+        assert!(app.selected_chart_row().is_none());
+        app.open_delete_score_dialog_for_selected();
+        assert!(app.select.delete_score_dialog.is_none());
+        finish_select_list_load(&mut app);
+        assert!(app.select.folder_stack.is_empty());
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
 fn removing_a_picker_closes_the_pinned_battle_before_enter() {
     with_select_app(|mut app, _, _| {
         let mut client = browse_chart(&mut app);

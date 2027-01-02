@@ -17,8 +17,10 @@ mod session;
 pub(super) use session::channel;
 pub(super) use session::{Client, Delivery, Requests, Session};
 
-const ROOT: &str = "bmz-tool:";
-const ITEM: &str = "bmz-tool-item:";
+// Only in-memory navigation keys. NUL cannot occur in a filesystem path,
+// even on platforms that allow relative directories named "bmz-tool:music".
+const ROOT: &str = "\0bmz-tool:";
+const ITEM: &str = "\0bmz-tool-item:";
 
 pub(super) fn is_external_path(path: &str) -> bool {
     path.starts_with(ROOT) || path.starts_with(ITEM)
@@ -41,7 +43,7 @@ pub(super) struct Definition {
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub(super) struct Entry {
     #[serde(rename = "type")]
     kind: Kind,
@@ -50,6 +52,26 @@ pub(super) struct Entry {
     title: Option<String>,
     #[serde(default, deserialize_with = "optional_string")]
     sha256: Option<String>,
+}
+
+// Derived struct decoding also accepts positional arrays. Require a JSON object
+// and pass the map directly to the derive so duplicate fields remain errors.
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = Entry;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a folder item object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Entry, A::Error> {
+                Entry::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+        de.deserialize_map(Object)
+    }
 }
 
 // Optional fields may be omitted. An explicit null is not a string.

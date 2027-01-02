@@ -33,6 +33,8 @@ pub(in crate::app) enum SelectListAction {
     },
     CycleOwnedKeys(bool),
     Refresh,
+    /// The external folder session retries while its visible catalog is stale.
+    RefreshExternalFolders,
     RefreshDownloads,
     RefreshSelectedChartFolder(String),
     Exit,
@@ -162,6 +164,7 @@ pub(in crate::app) fn prepare_select_list(
             key.clone_from(&place.selected_key);
         }
         SelectListAction::Refresh
+        | SelectListAction::RefreshExternalFolders
         | SelectListAction::RefreshDownloads
         | SelectListAction::CycleOwnedKeys(_) => {}
     }

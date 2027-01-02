@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::chart_query::{ChartInfo, Query, QueryError};
 use crate::app::{
-    AppUserEvent, PreparedSelectList, SelectItemKey, SelectListAction, WinitApp,
+    AppUserEvent, PreparedSelectList, SelectItemKey, SelectListAction, SkinSliderDrag, WinitApp,
     restored_select_index, select_item_key,
 };
 use serde::Serialize;
@@ -111,6 +111,7 @@ pub(in crate::app) struct Session {
     requests: mpsc::Receiver<Request>,
     outgoing: Option<mpsc::Sender<Delivery>>,
     observed: Option<Focus>,
+    presented_revision: Option<u64>,
     pending: Option<Check>,
 }
 
@@ -131,6 +132,7 @@ pub(in crate::app) fn channel(
             requests: rx,
             outgoing: Some(tx),
             observed: None,
+            presented_revision: None,
             pending: None,
         },
         Client { requests: Requests { tx: requests, wake: Box::new(wake) }, outgoing },
@@ -231,6 +233,18 @@ impl Session {
 
     /// Return whether buffered input could now activate a different command.
     pub(in crate::app) fn menu_presented(&mut self, stack: &[String]) -> bool {
+        // Search and key configuration can display updated breadcrumbs while
+        // selection notifications are paused. Remember only rendered versions
+        // of the same item, without consuming its deferred selection change.
+        if !self.refresh
+            && let Some(focus) = &self.observed
+            && let Some(folder) = self.catalog.folders.get(&focus.folder)
+            && stack.first() == Some(&folder.path)
+            && self.presented_revision != Some(folder.revision)
+            && folder.definition.items.iter().any(|entry| entry.item == focus.item)
+        {
+            self.presented_revision = Some(folder.revision);
+        }
         let [path] = stack else {
             self.presented_menu = None;
             return false;
@@ -281,10 +295,15 @@ impl Session {
         };
         self.enqueue(Delivery::Reply(reply, result));
         if result.is_ok()
-            && let Some(focus) = &self.observed
+            && let Some(focus) = &mut self.observed
         {
             match self.catalog.folders.get(&focus.folder) {
-                None => self.close(),
+                None => {
+                    if let Some(revision) = self.presented_revision {
+                        focus.revision = revision;
+                    }
+                    self.close();
+                }
                 Some(folder) if folder.revision != focus.revision => self.pending = None,
                 _ => {}
             }
@@ -318,6 +337,7 @@ impl Session {
     fn close(&mut self) {
         self.notify("folder.closed", None, None);
         self.observed = None;
+        self.presented_revision = None;
         self.pending = None;
     }
 
@@ -359,6 +379,8 @@ impl Session {
         let opened = self.observed.as_ref().is_none_or(|old| old.folder != focus.folder);
         if opened {
             self.close();
+        } else if self.observed.as_ref().is_some_and(|old| old.item != focus.item) {
+            self.presented_revision = None;
         }
         self.observed = Some(focus);
         self.pending = None;
@@ -504,11 +526,14 @@ impl WinitApp {
             && session.refresh_due(Instant::now());
         if removed {
             self.select.search.remove_source();
+            if matches!(self.select.slider_drag, SkinSliderDrag::Select(_)) {
+                self.select.slider_drag = SkinSliderDrag::Idle;
+            }
             self.cancel_folder_edits();
             self.reconcile_select_ir_battle_hold();
         }
         if reload {
-            self.reload_select_items();
+            self.change_select_list(SelectListAction::RefreshExternalFolders);
         }
     }
 

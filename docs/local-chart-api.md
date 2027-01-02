@@ -359,10 +359,14 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
   その際、キー入力の待ち受けは直ちに終了します。別のフォルダーの解除では中断しません。
 - フォルダーの解除や `browse` の削除で選択中の譜面が一覧から外れるときは、
   G-BATTLE の相手選択を閉じ、読み込み中の相手も取り消します。
+  戻り先の一覧が反映されるまで、`selected`、`select`、`play` は `busy`、
+  `can_start` は `available: false` を返します。`lookup` は引き続き利用できます。
   検索欄の入力は残ります。新しい一覧の表示前に検索を実行した場合も、
   メニューが残っていればそこから、なければ選曲ルートから検索結果を開きます。
 - 開始制御も有効な場合、`select` が成功すると、選んだ譜面を通常の選曲一覧で表示します。
   `browse` で既に同じ曲にカーソルがある場合も、ツールのフォルダーを閉じます。決定の通知は送りません。
+  フォルダーの登録に伴う選曲ルートの更新と `select` が重なった場合も、
+  その更新で選曲元の絞り込み条件を移動先に適用し直すことはありません。
   一覧を閉じて選曲ルートに戻るときは、元のフォルダーが残っていれば登録順や表示名にかかわらずその行を選択します。
 - [アリーナ](arena.md)への入室要求から退室までと、コースの作成中は、ツールのフォルダーを閉じて非表示にします。
   接続中は登録・更新・解除を受け付け、通常の選曲に戻ると最新の定義を表示します。
@@ -370,6 +374,8 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
 ### 指定できる値
 
 - 1接続に最大8フォルダー、各1〜32項目です。要求はLFを含めて1行8,192バイト以内に収めてください。
+- `items` の各要素は JSON オブジェクトです。値を順番に並べた配列や同じキーを重複して指定した
+  オブジェクトは `invalid`（`id: null`）となり、登録済みの定義は変わりません。
 - `folder` と `item` は半角英数字と `.`、`_`、`-` からなる1〜64文字です。同じフォルダーで `item` は重複できません。
 - `title` は1〜96文字です。空白だけの文字列、制御文字、改行や文字の向きを変える文字
   （U+061C、U+200E、U+200F、U+2028〜U+202E、U+2066〜U+2069）は使えません。
@@ -406,6 +412,7 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
 選曲ルートに戻った時点で、別のフォルダーの更新がまだ一覧に反映されていなくても `folder.closed` を送ります。
 続けて同じフォルダーを開くと、再び `folder.opened` と `folder.selection_changed` を送ります。
 選択中のフォルダーを解除した場合も、閉じた通知には最後に表示した定義の番号が付きます。
+検索やキーコンフィグの操作中に階層名だけが先に更新された場合も、画面に反映された版を使います。
 項目の変化はフレーム単位で確認するため、途中の行が省略されることがあります。
 
 `browse` で通過した曲やディレクトリは通知しません。`browse` と `chart` で決定した譜面は、
@@ -479,6 +486,8 @@ RUST_MIN_STACK=33554432 xvfb-run -a cargo test -p bmz-player --locked --lib expa
 このほか、キーコンフィグへの移動中と解除・切断時の入力、同じ ID で作り直した `browse` の扱い、
 再描画前と子階層から戻ったときの選択位置、開き直したときの通知順、階層名とスクリーンショットの表示名を確認します。
 G-BATTLE の相手選択中や検索中にフォルダーを解除した場合と、選曲ルートの並び順が変わった場合も確認します。
+解除から一覧の切り替えまでの操作と API の応答、検索中の表示と閉じた通知の版、
+難易度を絞り込んだ状態で登録と外部からの選曲が重なる場合も確認します。
 各テストに別のウィンドウイベントループを用意します。
 
 ```sh
@@ -501,13 +510,17 @@ for test in a_folder_edit_reaches_the_window_without_a_redraw \
     key_config::a_key_received_after_disconnect_cannot_commit_before_the_next_poll \
     key_config::removing_the_current_folder_stops_key_capture_before_the_root_loads \
     key_config::opening_key_config_cannot_start_the_previous_browse_chart \
+    revoked::a_revoked_picker_is_busy_for_chart_queries_and_start_control_until_replaced \
     revoked::disconnect_blocks_battle_and_autoplay_before_the_next_poll \
+    revoked::removing_a_picker_blocks_scroll_and_chart_tools_while_the_old_rows_are_visible \
     revoked::removing_a_folder_during_search_blocks_autoplay_before_refresh \
     revoked::removing_a_picker_closes_the_pinned_battle_before_enter \
     revoked::replacing_a_picker_drops_the_battle_hold_and_pending_opponent \
     root::a_chart_jump_out_of_browse_returns_to_the_moved_tool_root \
+    root::a_folder_registration_cannot_refilter_a_chart_jump \
     root::key_config_returns_to_the_moved_tool_root \
     root::key_config_returns_to_the_native_root_after_first_registration \
+    search::opening_search_after_removal_cannot_autoplay_the_replacement_folder \
     search::removing_a_menu_during_search_keeps_the_query_on_the_root \
     search::removing_the_parent_of_an_in_flight_search_preserves_the_text \
     search::submitting_during_removal_searches_from_the_surviving_parent \
@@ -515,6 +528,7 @@ for test in a_folder_edit_reaches_the_window_without_a_redraw \
     structure::wrapping_after_a_menu_shrinks_requires_a_new_frame_to_confirm \
     structure::replacing_an_unselected_action_discards_buffered_navigation \
     structure::moving_after_a_label_text_update_allows_immediate_confirmation \
+    titles::removal_during_search_closes_the_last_rendered_browse_revision \
     titles::screenshot_folder_tracks_the_displayed_menu_and_browse_titles \
     titles::key_config_tracks_the_menu_title_and_returns_to_the_moved_item \
     titles::search_results_track_the_menu_title_and_return_to_the_moved_item \

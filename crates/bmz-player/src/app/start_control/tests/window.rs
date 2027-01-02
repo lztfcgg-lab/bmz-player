@@ -10,14 +10,19 @@ use crate::app::tests::{finish_select_list_load, select_chart_row};
 use winit::event::ElementState;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-fn dispatch(app: &mut WinitApp, action: Action) -> oneshot::Receiver<Outcome> {
-    let (reply, response) = oneshot::channel();
-    Request { action, reply }.dispatch(app);
-    response
+impl Action {
+    pub(in crate::app) fn dispatch_for_test(
+        self,
+        app: &mut WinitApp,
+    ) -> oneshot::Receiver<Outcome> {
+        let (reply, response) = oneshot::channel();
+        Request { action: self, reply }.dispatch(app);
+        response
+    }
 }
 
 fn expect(app: &mut WinitApp, action: Action, outcome: Outcome) {
-    assert_eq!(dispatch(app, action).try_recv().unwrap(), outcome);
+    assert_eq!(action.dispatch_for_test(app).try_recv().unwrap(), outcome);
 }
 
 #[test]
@@ -113,7 +118,7 @@ fn a_room_takes_priority_over_a_pending_request_until_it_is_left() {
         let hash = app.boot.library_db.chart_sha256_by_chart_id(chart_id).unwrap().unwrap();
         let id = AttemptId(1);
         expect(&mut app, Action::CanStart, Outcome::Available(true));
-        let mut pending = dispatch(&mut app, Action::Play(id, hash));
+        let mut pending = Action::Play(id, hash).dispatch_for_test(&mut app);
         expect(&mut app, Action::CanStart, Outcome::Available(false));
 
         app.arena_drop_pending_starts();
@@ -146,7 +151,7 @@ fn a_room_takes_priority_over_a_pending_request_until_it_is_left() {
         expect(&mut app, Action::Play(id, hash), Outcome::Stale);
 
         // User input before verification finishes wins even if the file matched.
-        let mut pending = dispatch(&mut app, Action::Play(AttemptId(2), hash));
+        let mut pending = Action::Play(AttemptId(2), hash).dispatch_for_test(&mut app);
         app.select.selection_generation += 1;
         app.poll_play_control();
         assert_eq!(pending.try_recv().unwrap(), Outcome::Busy);
@@ -154,16 +159,22 @@ fn a_room_takes_priority_over_a_pending_request_until_it_is_left() {
     });
 }
 
-fn wait_for_navigation(app: &mut WinitApp, hash: [u8; 32]) -> oneshot::Receiver<Outcome> {
-    let response = dispatch(app, Action::Select(hash));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !app.select_navigation_pending() {
-        app.poll_play_control();
-        assert!(app.control.pending.is_some());
-        assert!(Instant::now() < deadline, "verification did not complete");
-        std::thread::sleep(Duration::from_millis(1));
+impl WinitApp {
+    /// Drive verification without installing any pending list, including a concurrent refresh.
+    pub(in crate::app) fn wait_for_test_chart_jump(
+        &mut self,
+        hash: [u8; 32],
+    ) -> oneshot::Receiver<Outcome> {
+        let response = Action::Select(hash).dispatch_for_test(self);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.select_navigation_pending() {
+            self.poll_play_control();
+            assert!(self.control.pending.is_some());
+            assert!(Instant::now() < deadline, "verification did not complete");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        response
     }
-    response
 }
 
 #[test]
@@ -176,7 +187,7 @@ fn a_late_list_cannot_move_the_cursor_after_escape_or_disconnect() {
         let before = app.select.folder_stack.clone();
         app.select.select_items.clear();
 
-        let mut pending = wait_for_navigation(&mut app, hash);
+        let mut pending = app.wait_for_test_chart_jump(hash);
         let escape = ControlInputEvent::keyboard_parts(
             PhysicalKey::Code(KeyCode::Escape),
             ElementState::Pressed,
@@ -188,7 +199,7 @@ fn a_late_list_cannot_move_the_cursor_after_escape_or_disconnect() {
         assert_eq!(app.select.folder_stack, before);
 
         // Poll the completed list *before* the control job, just as a redraw does.
-        let mut pending = wait_for_navigation(&mut app, hash);
+        let mut pending = app.wait_for_test_chart_jump(hash);
         drop(rx);
         finish_select_list_load(&mut app);
         assert_eq!(pending.try_recv().unwrap(), Outcome::Busy);
@@ -209,7 +220,7 @@ fn selection_moves_to_the_verified_copy_when_the_current_file_was_replaced() {
         app.select.select_items = vec![SelectItem::Chart(row)];
         app.select.selected_index = 0;
         std::fs::write(path, "#TITLE Changed\n#BPM 160\n#00012:01\n").unwrap();
-        let mut pending = wait_for_navigation(&mut app, hash);
+        let mut pending = app.wait_for_test_chart_jump(hash);
         finish_select_list_load(&mut app);
         app.poll_play_control();
         assert_eq!(pending.try_recv().unwrap(), Outcome::Selected);
