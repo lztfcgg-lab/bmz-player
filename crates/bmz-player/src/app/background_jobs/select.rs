@@ -106,8 +106,17 @@ impl WinitApp {
             self.select.list_loader.defer(action);
             return true;
         }
+        // Enter can arrive before a refresh has left a removed branch. Use
+        // the same catalog for choosing the search parent and loading results.
+        let external_folders = self.external_folder_catalog().cloned();
+        let depth = if matches!(&action, SelectListAction::Enter(path) if parse_search_query(path).is_some())
+        {
+            external_folders::valid_depth(external_folders.as_deref(), &self.select.folder_stack)
+        } else {
+            depth
+        };
         self.select.list_loader.request(super::super::select_list_loader::SelectListRequest {
-            external_folders: self.external_folder_catalog().cloned(),
+            external_folders,
             action,
             app_config: self.boot.app_config.clone(),
             profile_config: self.boot.profile_config.clone(),
@@ -121,7 +130,12 @@ impl WinitApp {
                 .take(depth)
                 .copied()
                 .collect(),
-            selected_index: self.select.selected_index,
+            selected_index: self
+                .select
+                .selected_index_stack
+                .get(depth)
+                .copied()
+                .unwrap_or(self.select.selected_index),
             selected_key: self
                 .select
                 .select_items
@@ -309,12 +323,20 @@ impl WinitApp {
             &self.select.select_items,
             &mut self.select.entered_folder_titles,
         );
-        if folder_changed && let Some(session) = &mut self.integrations.external_folders {
-            session.track_menu_cursor(
+        if folder_changed {
+            self.select.list_loader.track_root_cursor(
+                &action,
                 &self.select.folder_stack,
                 &self.select.select_items,
                 &mut prepared,
             );
+            if let Some(session) = &mut self.integrations.external_folders {
+                session.track_menu_cursor(
+                    &self.select.folder_stack,
+                    &self.select.select_items,
+                    &mut prepared,
+                );
+            }
         }
         self.select.folder_stack = prepared.folder_stack;
         if let Some(session) = &mut self.integrations.external_folders {

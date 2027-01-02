@@ -8,6 +8,9 @@ use bmz_gameplay::input::backend::{DeviceTimestamp, monotonic_timestamp_ns};
 
 mod browse;
 mod key_config;
+mod revoked;
+mod root;
+mod search;
 mod structure;
 mod titles;
 

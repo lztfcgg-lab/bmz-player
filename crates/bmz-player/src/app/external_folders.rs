@@ -289,6 +289,14 @@ pub(super) fn list_revision(catalog: Option<&Catalog>, stack: &[String]) -> Opti
     View::resolve(catalog, stack).revision()
 }
 
+/// A revoked picker can leave its menu intact. A removed menu leaves only the root.
+pub(super) fn valid_depth(catalog: Option<&Catalog>, stack: &[String]) -> usize {
+    if !matches!(View::resolve(catalog, stack), View::Removed) {
+        return stack.len();
+    }
+    usize::from(catalog.is_some_and(|c| c.folder(&stack[0]).is_some()))
+}
+
 /// An obsolete branch returns an empty list so normal navigation walks up to
 /// the first valid parent. Only the built-in browser resolves song directories.
 pub(super) fn menu(

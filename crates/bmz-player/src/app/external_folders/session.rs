@@ -420,10 +420,14 @@ impl WinitApp {
                 Some(SelectItem::Folder { path, .. }) if is_external_path(path))
     }
 
-    pub(in crate::app) fn external_branch_removed(&self) -> bool {
+    fn external_branch_removed(&self) -> bool {
         let stack = &self.select.folder_stack;
         in_tool_folder(stack)
-            && list_revision(self.external_folder_catalog().map(Arc::as_ref), stack).is_none()
+            && valid_depth(self.external_folder_catalog().map(Arc::as_ref), stack) < stack.len()
+    }
+
+    pub(in crate::app) fn select_source_removed(&self) -> bool {
+        self.select.search.source_removed() || self.external_branch_removed()
     }
 
     pub(in crate::app) fn poll_external_folders(&mut self) {
@@ -488,18 +492,20 @@ impl WinitApp {
         if !session.refresh {
             return;
         }
-        // Settings block ordinary refreshes. If their parent is gone, stop
-        // listening immediately, even if the worker is busy or the DB is down.
-        let removed_settings =
-            in_settings_stack(&self.select.folder_stack) && self.external_branch_removed();
+        // A child view can block ordinary refreshes indefinitely. Revoke the
+        // old row immediately, even while a worker is busy or the DB is down.
+        // Keep search text and IME composition across the return to the parent.
+        let removed = self.external_branch_removed();
         let can_refresh = ready
-            || ((removed_settings || !session.visible || !session.connected())
+            || ((removed || !session.visible || !session.connected())
                 && self.select_list_load_allowed());
         let reload = can_refresh
             && !self.select.list_loader.loading()
             && session.refresh_due(Instant::now());
-        if removed_settings {
+        if removed {
+            self.select.search.remove_source();
             self.cancel_folder_edits();
+            self.reconcile_select_ir_battle_hold();
         }
         if reload {
             self.reload_select_items();
@@ -509,6 +515,9 @@ impl WinitApp {
     /// Consume every confirmation inside a tool folder, except navigation.
     /// This also covers disconnected/stale views still on screen during refresh.
     pub(in crate::app) fn confirm_external_folder(&mut self) -> bool {
+        if self.select.search.source_removed() {
+            return true;
+        }
         let stack = &self.select.folder_stack;
         let row = self.select.select_items.get(self.select.selected_index);
         if !in_tool_folder(stack) {

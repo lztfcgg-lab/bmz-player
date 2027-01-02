@@ -359,7 +359,7 @@ impl WinitApp {
     }
 
     pub(super) fn start_replay_for_selected(&mut self, slot: u8) -> bool {
-        if self.arena_refuses_ordinary_play() {
+        if self.arena_refuses_ordinary_play() || self.select_source_removed() {
             return false;
         }
         if self.select.course_builder.is_some() {

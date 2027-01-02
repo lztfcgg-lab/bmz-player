@@ -323,6 +323,8 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
 項目は指定した順に表示し、同じ `item` があれば更新後もその行を選択します。
 メニューからキーコンフィグや検索結果を開いている間に並び順が変わった場合も、
 戻ったときに元の `item` が残っていればその行を選択します。
+選曲ルートからキーコンフィグを開いた場合も、フォルダーの登録や解除で行がずれたときは
+元のフォルダーが残っていればそこに戻ります。
 登録・更新・解除の要求が届くと、ウィンドウスレッドを起こします。バックグラウンドで描画を
 制限していても、次の描画を待たずに処理します。後から届いた `release` や `cancel` が
 処理中の要求を追い越すことはありません。
@@ -355,8 +357,13 @@ LR2 ルールでは、採点中に CONSTANT をオンにしたり、譜面の分
   メニューから改めてその項目を開いてください。
 - 開いているフォルダーを解除すると、キーコンフィグからも選曲ルートに戻ります。
   その際、キー入力の待ち受けは直ちに終了します。別のフォルダーの解除では中断しません。
+- フォルダーの解除や `browse` の削除で選択中の譜面が一覧から外れるときは、
+  G-BATTLE の相手選択を閉じ、読み込み中の相手も取り消します。
+  検索欄の入力は残ります。新しい一覧の表示前に検索を実行した場合も、
+  メニューが残っていればそこから、なければ選曲ルートから検索結果を開きます。
 - 開始制御も有効な場合、`select` が成功すると、選んだ譜面を通常の選曲一覧で表示します。
   `browse` で既に同じ曲にカーソルがある場合も、ツールのフォルダーを閉じます。決定の通知は送りません。
+  一覧を閉じて選曲ルートに戻るときは、元のフォルダーが残っていれば登録順や表示名にかかわらずその行を選択します。
 - [アリーナ](arena.md)への入室要求から退室までと、コースの作成中は、ツールのフォルダーを閉じて非表示にします。
   接続中は登録・更新・解除を受け付け、通常の選曲に戻ると最新の定義を表示します。
 
@@ -471,6 +478,7 @@ RUST_MIN_STACK=33554432 xvfb-run -a cargo test -p bmz-player --locked --lib expa
 登録直後や切断時に一度だけ DB の読み込みに失敗しても表示が追いつくことも確認します。
 このほか、キーコンフィグへの移動中と解除・切断時の入力、同じ ID で作り直した `browse` の扱い、
 再描画前と子階層から戻ったときの選択位置、開き直したときの通知順、階層名とスクリーンショットの表示名を確認します。
+G-BATTLE の相手選択中や検索中にフォルダーを解除した場合と、選曲ルートの並び順が変わった場合も確認します。
 各テストに別のウィンドウイベントループを用意します。
 
 ```sh
@@ -493,6 +501,16 @@ for test in a_folder_edit_reaches_the_window_without_a_redraw \
     key_config::a_key_received_after_disconnect_cannot_commit_before_the_next_poll \
     key_config::removing_the_current_folder_stops_key_capture_before_the_root_loads \
     key_config::opening_key_config_cannot_start_the_previous_browse_chart \
+    revoked::disconnect_blocks_battle_and_autoplay_before_the_next_poll \
+    revoked::removing_a_folder_during_search_blocks_autoplay_before_refresh \
+    revoked::removing_a_picker_closes_the_pinned_battle_before_enter \
+    revoked::replacing_a_picker_drops_the_battle_hold_and_pending_opponent \
+    root::a_chart_jump_out_of_browse_returns_to_the_moved_tool_root \
+    root::key_config_returns_to_the_moved_tool_root \
+    root::key_config_returns_to_the_native_root_after_first_registration \
+    search::removing_a_menu_during_search_keeps_the_query_on_the_root \
+    search::removing_the_parent_of_an_in_flight_search_preserves_the_text \
+    search::submitting_during_removal_searches_from_the_surviving_parent \
     structure::moving_after_a_menu_reorder_requires_a_new_frame_to_confirm \
     structure::wrapping_after_a_menu_shrinks_requires_a_new_frame_to_confirm \
     structure::replacing_an_unselected_action_discards_buffered_navigation \

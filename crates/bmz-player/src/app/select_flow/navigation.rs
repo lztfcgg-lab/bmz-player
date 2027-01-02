@@ -1206,6 +1206,9 @@ impl WinitApp {
             return;
         }
         if query.eq_ignore_ascii_case("/deletescore") {
+            if self.select_source_removed() {
+                return;
+            }
             self.set_search_mode(false);
             self.open_delete_score_dialog_for_selected();
             return;

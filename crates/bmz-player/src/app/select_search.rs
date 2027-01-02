@@ -24,6 +24,9 @@ pub(super) enum SearchInputAction {
 /// 選曲画面の検索テキスト、UTF-8 cursor、IME preedit、履歴、feedback状態。
 pub(super) struct SelectSearchRuntime {
     active: bool,
+    // An external folder can disappear under the open search field. The
+    // query still belongs to the user, but row shortcuts have lost their target.
+    source_removed: bool,
     query: String,
     cursor: usize,
     caret_blink_started_at: Instant,
@@ -36,6 +39,7 @@ impl SelectSearchRuntime {
     pub(super) fn new(now: Instant) -> Self {
         Self {
             active: false,
+            source_removed: false,
             query: String::new(),
             cursor: 0,
             caret_blink_started_at: now,
@@ -59,6 +63,7 @@ impl SelectSearchRuntime {
 
     pub(super) fn set_active(&mut self, active: bool) {
         self.active = active;
+        self.source_removed = false;
         self.query.clear();
         self.cursor = 0;
         self.reset_caret_blink();
@@ -66,6 +71,14 @@ impl SelectSearchRuntime {
         if !active {
             self.message = None;
         }
+    }
+
+    pub(super) fn remove_source(&mut self) {
+        self.source_removed = self.active;
+    }
+
+    pub(super) fn source_removed(&self) -> bool {
+        self.source_removed
     }
 
     pub(super) fn clear_message(&mut self) {

@@ -90,6 +90,9 @@ pub(super) struct SelectListLoader {
     queued: Option<Box<SelectListRequest>>,
     requested_action: Option<SelectListAction>,
     input_boundary_ns: u128,
+    // A key settings shortcut or chart jump has no matching row on the root.
+    // Keep its origin even if the tool disconnects while the shortcut is open.
+    root_return_key: Option<SelectItemKey>,
     // Refresh the current folder once navigation has installed or been cancelled.
     navigation_refresh: Option<SelectListAction>,
     /// A refresh that arrived or was interrupted outside Select. Every return
@@ -98,6 +101,35 @@ pub(super) struct SelectListLoader {
 }
 
 impl SelectListLoader {
+    /// Only change history once the destination has actually loaded.
+    pub(super) fn track_root_cursor(
+        &mut self,
+        action: &SelectListAction,
+        stack: &[String],
+        rows: &[SelectItem],
+        next: &mut PreparedSelectList,
+    ) {
+        if next.folder_stack.is_empty() {
+            if let Some(key) = self.root_return_key.take()
+                && !matches!(action, SelectListAction::Restore(_))
+            {
+                next.selected_key = Some(key);
+            }
+        } else if stack.is_empty() {
+            self.root_return_key = if matches!(action, SelectListAction::ShowChart { .. })
+                || matches!(action, SelectListAction::Enter(path) if path == CONFIG_KEYS_PATH)
+            {
+                next.selected_index_stack.first().and_then(|&i| rows.get(i)).map(select_item_key)
+            } else {
+                None
+            };
+        } else if external_folders::in_tool_folder(stack)
+            && matches!(action, SelectListAction::ShowChart { .. })
+        {
+            self.root_return_key = Some(SelectItemKey::Folder(stack[0].clone()));
+        }
+    }
+
     pub(in crate::app) fn set_owned_keys(&mut self, enabled: bool, boot: &BootstrappedApp) {
         if !enabled {
             self.owned_keys = None;
